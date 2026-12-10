@@ -1,0 +1,84 @@
+{
+  "format": 1,
+  "title": {
+    "en": "CookieJobs DSH plugins",
+    "zh": "CookieJobs 的 DSH 插件"
+  },
+  "description": {
+    "en": "Plugins for DeepSeek Harness by CookieJobs.",
+    "zh": "CookieJobs 为 DeepSeek Harness 开发的插件。"
+  },
+  "metadata": {
+    "categories": {
+      "productivity": {
+        "title": {
+          "en": "Productivity",
+          "zh": "效率"
+        }
+      }
+    },
+    "labels": {
+      "git": {
+        "title": {
+          "en": "Git",
+          "zh": "Git"
+        }
+      },
+      "dashboard": {
+        "title": {
+          "en": "Dashboard",
+          "zh": "看板"
+        }
+      }
+    },
+    "sortKeys": {}
+  },
+  "plugins": [
+    {
+      "name": "dsh-git-activity",
+      "title": {
+        "en": "Project activity board",
+        "zh": "项目进展看板"
+      },
+      "description": {
+        "en": "Recent commits, uncommitted changes and session activity for every workspace project, read straight from local Git.",
+        "zh": "一个看板汇总各工作区项目的最近提交、未提交改动与会话活跃度，直接读取本地 Git。"
+      },
+      "icon": "https://raw.githubusercontent.com/CookieJobs/dsh-git-activity/main/icon.svg",
+      "author": "CookieJobs",
+      "homepage": "https://github.com/CookieJobs/dsh-git-activity#readme",
+      "repository": {
+        "url": "https://github.com/CookieJobs/dsh-git-activity"
+      },
+      "metadata": {
+        "category": "productivity",
+        "keywords": [
+          "git",
+          "commits",
+          "activity",
+          "dashboard",
+          "workspace"
+        ],
+        "labels": [
+          "git",
+          "dashboard"
+        ],
+        "sortKeys": {}
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796920343,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/CookieJobs/dsh-git-activity.git",
+            "commit": "450c1937f2b138f8f19042ea202976274e18ac88"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5"
+          }
+        }
+      ]
+    }
+  ]
+}
