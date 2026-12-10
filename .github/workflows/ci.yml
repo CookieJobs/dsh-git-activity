@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check bundle
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Host half runs on the DSH runtime; keep both current LTS lines green.
+        node: ['22', '24']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Report versions
+        run: node --version && npm --version && git --version
+
+      # The plugin has no dependencies, so nothing is installed before checking:
+      # a broken manifest must fail here rather than at `npm ci`.
+      - name: Check syntax, manifest, locales and market index
+        run: npm run check
+
+      - name: Verify the bundle installs as a plain directory
+        run: |
+          # DSH links a local bundle directory; prove the shipped file set is
+          # complete enough to mount by requiring the Host entry in isolation.
+          node --input-type=module -e "
+            const mod = await import('./index.js')
+            if (typeof mod.apply !== 'function') {
+              console.error('index.js must export apply()')
+              process.exit(1)
+            }
+            console.log('Host entry exports apply()')
+          "

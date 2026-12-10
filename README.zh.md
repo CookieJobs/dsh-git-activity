@@ -1,5 +1,9 @@
 # dsh-git-activity · 项目进展看板
 
+[![CI](https://github.com/CookieJobs/dsh-git-activity/actions/workflows/ci.yml/badge.svg)](https://github.com/CookieJobs/dsh-git-activity/actions/workflows/ci.yml)
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2--rc.5%2B-4f6bff)](https://github.com/CookieJobs/dsh-git-activity)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 [English](README.md) | 中文
 
 一个 DeepSeek Harness（DSH）插件，回答每天都会问的那个问题：**我这些项目最近都动了什么？**
@@ -7,20 +11,7 @@
 它只读地读取本地 Git —— 不需要 GitHub/GitLab 账号、不联网、不需要 token —— 所以不管提交是 DSH 里的
 Agent 做的，还是别的 Agent、你的编辑器、你自己的终端做的，都会出现在同一个视图里。
 
-```
-┌ 项目进展 ───────────────────────────────────────────────────┐
-│ 6 个项目 · 3 个 Git 仓库 · 近 14 天 61 个提交 · 52 处未提交 │
-│                                                            │
-│ noteWithAI   [main] [7 处未提交]       近 14 天 14 个提交   │
-│ /Users/me/work/noteWithAI                                  │
-│ docs: specify proactive note continuation agent            │
-│ CookieJobs · 32 分钟前 · abb0b7f                            │
-│ ▁▂▃▅▂▁▁▁▁▁▁▁▁▁                                             │
-│                                                            │
-│ 最近提交                                                   │
-│ 今天   14:03  noteWithAI   docs: spec…        CookieJobs    │
-└────────────────────────────────────────────────────────────┘
-```
+![项目进展看板：概览信息带、每个项目一行（分支、未提交数、每日提交柱状图、最近一次提交），以及跨仓库合并的提交时间线](docs/board.zh.png)
 
 ## 为什么做这个
 
@@ -49,21 +40,28 @@ DSH 给你的是「一个 Session」，不是「一个项目的全貌」。如�
 
 ## 安装
 
-这是一个本地 bundle：代码留在磁盘上，profile 只是链接到它。
+### 从插件市场安装（推荐）
+
+1. 打开 **设置 → 插件 → 发现**（或插件页的「发现」标签），添加这个索引地址：
+
+   ```
+   https://raw.githubusercontent.com/CookieJobs/dsh-git-activity/main/market/index.json
+   ```
+
+2. 找到 **项目进展看板** 并安装。
+3. 刷新页面（⌘R / Ctrl-R）。左侧栏的面板图标列表里（插件、定时任务旁边）会多一个看板图标。
+
+### 从本地目录安装
 
 ```sh
 git clone https://github.com/CookieJobs/dsh-git-activity.git
 ```
 
-然后在 DSH 里：
+然后在 DSH 里：**插件** → **添加插件** → 选择刚 clone 的 `dsh-git-activity` 目录；如果 bundle 没有
+自动启用，手动启用；刷新页面。
 
-1. **插件** → **添加插件** → 选择刚 clone 的 `dsh-git-activity` 目录；
-2. 如果 bundle 没有自动启用，手动启用；
-3. 刷新页面（⌘R / Ctrl-R）。左侧栏的面板图标列表里（插件、定时任务旁边）会多一个看板图标。
-
-**请不要移动 clone 下来的目录**：profile 里保存的是指向它的链接，不是副本。
-
-卸载时在**插件**页面移除即可；插件不会往仓库目录里写任何东西。
+**请不要移动 clone 下来的目录**：本地安装保存的是指向它的链接，不是副本。卸载时在**插件**页面移除即可；
+插件不会往仓库目录里写任何东西。
 
 ## 配置
 
@@ -114,9 +112,16 @@ git clone https://github.com/CookieJobs/dsh-git-activity.git
 | `client.js` | 浏览器半身：看板页面、会话内状态条、新建会话徽标、右侧栏详情标签 |
 | `cordis.patch.yml` | 插入 Host 行的 bundle patch |
 | `locale/en.json`、`locale/zh.json` | 插件管理页里的标题与描述 |
-| `icon.svg` | 插件图标 |
+| `market/index.json` | 插件市场索引条目，按 commit 固定版本 |
+| `scripts/check.mjs` | 仓库自检：语法、manifest 接线、语言文件、市场索引 |
+| `docs/board*.png` | README 配图，由插件真实组件渲染生成 |
+
+```sh
+npm run check   # 不需要安装任何依赖
+```
 
 没有构建步骤。改完文件重新安装 bundle（或在**插件**页面重新加载）即可生效。
+发布步骤见 [docs/RELEASING.md](docs/RELEASING.md)。
 
 ## 许可
 

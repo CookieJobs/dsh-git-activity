@@ -26,6 +26,8 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "docs",
+    "market/index.json",
     "README.md",
     "README.zh.md",
     "LICENSE"
@@ -54,5 +56,11 @@
     "commits",
     "activity",
     "dashboard"
-  ]
+  ],
+  "scripts": {
+    "check": "node scripts/check.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
 }

@@ -1,5 +1,9 @@
 # dsh-git-activity
 
+[![CI](https://github.com/CookieJobs/dsh-git-activity/actions/workflows/ci.yml/badge.svg)](https://github.com/CookieJobs/dsh-git-activity/actions/workflows/ci.yml)
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2--rc.5%2B-4f6bff)](https://github.com/CookieJobs/dsh-git-activity)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 English | [中文](README.zh.md)
 
 A DeepSeek Harness (DSH) plugin that answers one question every day:
@@ -8,20 +12,7 @@ A DeepSeek Harness (DSH) plugin that answers one question every day:
 It reads Git locally and read-only — no GitHub/GitLab account, no network, no tokens — so work
 committed by DSH agents, other agents, your editor or your own terminal all lands in the same view.
 
-```
-┌ Project activity ───────────────────────────────────────────┐
-│ 6 projects · 3 repos · 61 commits (14d) · 52 uncommitted    │
-│                                                            │
-│ noteWithAI   [main] [7 uncommitted]        14 commits / 14d │
-│ /Users/me/work/noteWithAI                                  │
-│ docs: specify proactive note continuation agent            │
-│ CookieJobs · 32 min ago · abb0b7f                          │
-│ ▁▂▃▅▂▁▁▁▁▁▁▁▁▁                                             │
-│                                                            │
-│ Recent commits                                             │
-│ Today   14:03  noteWithAI   docs: spec…        CookieJobs  │
-└────────────────────────────────────────────────────────────┘
-```
+![The activity board: an overview strip, one row per project with its branch, uncommitted count, daily commit histogram and latest commit, and a merged commit timeline across all repositories](docs/board.png)
 
 ## Why
 
@@ -52,23 +43,30 @@ beside the Projects heading restores them one by one or all at once.
 
 ## Install
 
-The plugin is a local DSH bundle, so it lives on disk and the profile links to it.
+### From the plugin market (recommended)
+
+1. Open **Settings → Plugins → Discover** (or the Discover tab on the Plugins page) and add this index
+   URL:
+
+   ```
+   https://raw.githubusercontent.com/CookieJobs/dsh-git-activity/main/market/index.json
+   ```
+
+2. Find **Project activity board** and install it.
+3. Reload the page (⌘R / Ctrl-R). A board icon appears in the sidebar panel-icon list, next to
+   *Plugins* and *Schedules*.
+
+### From a local checkout
 
 ```sh
 git clone https://github.com/CookieJobs/dsh-git-activity.git
 ```
 
-Then in DSH:
+Then in DSH: **Plugins** → **Add plugin** → choose the cloned `dsh-git-activity` directory, enable the
+bundle if it is not enabled yet, and reload the page.
 
-1. **Plugins** → **Add plugin** → choose the cloned `dsh-git-activity` directory.
-2. Enable the bundle if it is not enabled yet.
-3. Reload the page (⌘R / Ctrl-R). A board icon appears in the sidebar panel-icon list, next to
-   *Plugins* and *Schedules*.
-
-Keep the cloned directory where it is: the profile stores a link to it, not a copy.
-
-Uninstalling is symmetric — remove the bundle from **Plugins**. The plugin stores nothing inside the
-repository.
+Keep the cloned directory where it is: a local install stores a link to it, not a copy. Uninstalling is
+symmetric — remove the bundle from **Plugins**. The plugin stores nothing inside the repository.
 
 ## Configuration
 
@@ -124,10 +122,16 @@ Defaults live in `cordis.patch.yml`. To change them, override the same row id in
 | `client.js` | Browser half: the board page, the in-Session strip, the New Session chip, and the right-sidebar detail tab |
 | `cordis.patch.yml` | The bundle patch that inserts the Host row |
 | `locale/en.json`, `locale/zh.json` | Plugin Manager title and description |
-| `icon.svg` | Bundle icon |
+| `market/index.json` | The plugin-market index entry, pinned to a commit |
+| `scripts/check.mjs` | Repository checks: syntax, manifest wiring, locales, market index |
+| `docs/board*.png` | README figures, rendered from the shipped components |
+
+```sh
+npm run check   # no dependencies required
+```
 
 There is nothing to build. Edit a file, then reinstall the bundle (or reload it from **Plugins**) to
-pick the change up.
+pick the change up. See [docs/RELEASING.md](docs/RELEASING.md) for the release steps.
 
 ## License
 
