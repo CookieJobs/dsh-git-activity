@@ -1,0 +1,48 @@
+name: Publish to npm
+
+# Publishes the package with npm Trusted Publishing (OIDC): GitHub mints a
+# short-lived credential per run, so no NPM_TOKEN secret is stored anywhere.
+#
+# One-time setup on npmjs.com, after the package exists:
+#   Package → Settings → Trusted Publisher → GitHub Actions
+#   Organization/user: CookieJobs
+#   Repository: dsh-git-activity
+#   Workflow filename: publish.yml
+#   Environment: (leave empty)
+#
+# Until that is configured this workflow fails at the publish step; the check
+# step still runs, so it is safe to trigger by hand.
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  # OIDC token: both trusted publishing and --provenance need it.
+  id-token: write
+
+jobs:
+  publish:
+    name: Publish ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # Trusted publishing needs npm >= 11.5.1; runner images ship an older one.
+      - name: Upgrade npm
+        run: npm install -g 'npm@^11.5.1' && npm --version
+
+      - name: Run repository checks
+        run: npm run check
+
+      # No NODE_AUTH_TOKEN and no registry-url: with a configured trusted
+      # publisher npm detects the GitHub OIDC environment and exchanges it.
+      - name: Publish
+        run: npm publish --provenance --access public

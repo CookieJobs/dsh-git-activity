@@ -53,15 +53,65 @@ Keep older versions listed: DSH lets a user pick a version, and a pin keeps old 
 
 ## 4. Optional: publish to npm
 
-Only needed if you want `pnpm add dsh-git-activity` to work outside the market. The package is already
-pub-ready: no dependencies, `files` lists every runtime asset, and `publishConfig.access` is public.
+The package is pub-ready: no dependencies, `files` lists every runtime asset, and
+`publishConfig.access` is public. npm itself is the hard part.
 
-```sh
-npm login          # one-time, interactive: needs an npm account with rights to the name
-npm publish        # publishes the version in package.json
+### npm rejects the first publish without 2FA
+
+Since 2025 npm refuses `npm publish` from an account that has neither 2FA nor a granular
+access token with bypass-2FA enabled:
+
+```
+403 Forbidden - PUT https://registry.npmjs.org/<name> - Two-factor authentication or
+granular access token with bypass 2fa enabled is required to publish packages.
 ```
 
-Adding an npm source to the index instead of `git` skips the commit pin:
+A web-login session (`npm login`) does not satisfy this on its own. Note also that npm is
+restricting bypass-2FA tokens for direct publishing, so treat them as a stopgap.
+
+### Bootstrap once (one of these)
+
+**A. Enable 2FA, then publish with an OTP** — recommended.
+
+1. npmjs.com → account settings → **Two-Factor Authentication** → enable it with an
+   authenticator app (TOTP), mode *Authorization and writes*.
+2. Publish; npm prompts for the 6-digit code (or pass it up front):
+
+   ```sh
+   npm publish                      # prompts for OTP
+   npm publish --otp=123456         # non-interactive form
+   ```
+
+**B. Granular access token with bypass 2FA** — when no authenticator app is available.
+
+1. npmjs.com → **Access Tokens** → Generate New Token → **Granular**.
+2. Permissions *Read and write*, packages *All packages* (or this package), and check
+   **Bypass 2FA**.
+3. Store it outside the repository:
+
+   ```sh
+   npm config set //registry.npmjs.org/:_authToken <token>
+   npm publish
+   ```
+
+### Then switch to Trusted Publishing (no OTP, no token)
+
+Trusted Publishing can only be configured **after the package exists**, which is why the
+first publish above is manual. Afterwards:
+
+1. npmjs.com → `dsh-git-activity` → **Settings** → **Trusted Publisher** → GitHub Actions:
+   - Organization/user: `CookieJobs`
+   - Repository: `dsh-git-activity`
+   - Workflow filename: `publish.yml`
+   - Environment: leave empty
+2. Release through CI from then on: `.github/workflows/publish.yml` publishes on a published
+   GitHub release (or by hand from the Actions tab) using GitHub's OIDC identity, signs the
+   package with provenance, and stores no long-lived secret.
+
+### Point the market entry at npm (optional)
+
+A version's `source` is either `git` or `npm`. npm installs are faster and cached; the git
+pin is easier to audit. Either way the market index is validated by `npm run check`.
 
 ```jsonc
 "source": { "type": "npm" }
