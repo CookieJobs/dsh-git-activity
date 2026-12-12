@@ -1,6 +1,7 @@
 # dsh-git-activity · 项目进展看板
 
 [![CI](https://github.com/CookieJobs/dsh-git-activity/actions/workflows/ci.yml/badge.svg)](https://github.com/CookieJobs/dsh-git-activity/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/dsh-git-activity?label=npm)](https://www.npmjs.com/package/dsh-git-activity)
 [![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2--rc.5%2B-4f6bff)](https://github.com/CookieJobs/dsh-git-activity)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -42,6 +43,8 @@ DSH 给你的是「一个 Session」，不是「一个项目的全貌」。如�
 
 ### 从插件市场安装（推荐）
 
+「发现」标签里安装的就是已发布到 npm 的包。
+
 1. 打开 **设置 → 插件 → 发现**（或插件页的「发现」标签），添加这个索引地址：
 
    ```
@@ -50,6 +53,21 @@ DSH 给你的是「一个 Session」，不是「一个项目的全貌」。如�
 
 2. 找到 **项目进展看板** 并安装。
 3. 刷新页面（⌘R / Ctrl-R）。左侧栏的面板图标列表里（插件、定时任务旁边）会多一个看板图标。
+
+### 从 npm 安装
+
+包已发布到 npm，凡是 DSH 需要填 registry spec 的地方都可以直接用：
+
+```
+dsh-git-activity
+```
+
+`0.1.0` 是本地手工发布的；之后版本改由 GitHub OIDC Trusted Publishing 发布，会带 provenance 证明
+（`npm audit signatures` 可校验）。任何版本的 tarball 都能和 registry 记录核对：
+
+```sh
+npm view dsh-git-activity@0.1.0 dist.integrity dist.shasum
+```
 
 ### 从本地目录安装
 

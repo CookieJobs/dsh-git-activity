@@ -68,11 +68,9 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1796920343,
+          "publishTimestamp": 1797086732,
           "source": {
-            "type": "git",
-            "url": "https://github.com/CookieJobs/dsh-git-activity.git",
-            "commit": "450c1937f2b138f8f19042ea202976274e18ac88"
+            "type": "npm"
           },
           "engines": {
             "dsh": ">=0.2.2-rc.5"

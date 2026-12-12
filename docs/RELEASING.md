@@ -51,7 +51,21 @@ Steps:
 
 Keep older versions listed: DSH lets a user pick a version, and a pin keeps old installs working.
 
-## 4. Optional: publish to npm
+## 4. Publishing to npm
+
+**Status: `0.1.0` is published** — https://www.npmjs.com/package/dsh-git-activity
+
+Two things did not go as expected the first time, so they are worth knowing before the next release:
+
+- **Enabling 2FA revokes existing CLI tokens.** After turning on 2FA, `npm whoami` returns 401 until
+  `npm login` is run again. Re-login once, then continue.
+- **npm reserved the name with a `0.0.0-stage` placeholder.** A brand-new package that goes through
+  npm's staged-publishing path can leave this stub version behind (a 364-byte package with
+  `"stub": true`). It is harmless — `dist-tags.latest` moves to the real version — but
+  `npm view <name> versions` still lists it. Remove it with `npm unpublish <name>@0.0.0-stage --force`
+  if you want a clean version list; that command needs 2FA.
+
+
 
 The package is pub-ready: no dependencies, `files` lists every runtime asset, and
 `publishConfig.access` is public. npm itself is the hard part.

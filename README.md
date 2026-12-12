@@ -1,6 +1,7 @@
 # dsh-git-activity
 
 [![CI](https://github.com/CookieJobs/dsh-git-activity/actions/workflows/ci.yml/badge.svg)](https://github.com/CookieJobs/dsh-git-activity/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/dsh-git-activity?label=npm)](https://www.npmjs.com/package/dsh-git-activity)
 [![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2--rc.5%2B-4f6bff)](https://github.com/CookieJobs/dsh-git-activity)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -45,6 +46,8 @@ beside the Projects heading restores them one by one or all at once.
 
 ### From the plugin market (recommended)
 
+The Discover tab installs the published npm package.
+
 1. Open **Settings → Plugins → Discover** (or the Discover tab on the Plugins page) and add this index
    URL:
 
@@ -55,6 +58,22 @@ beside the Projects heading restores them one by one or all at once.
 2. Find **Project activity board** and install it.
 3. Reload the page (⌘R / Ctrl-R). A board icon appears in the sidebar panel-icon list, next to
    *Plugins* and *Schedules*.
+
+### From npm
+
+The package is published on npm, so a registry spec works wherever DSH asks for one:
+
+```
+dsh-git-activity
+```
+
+`0.1.0` was published by hand. Later versions go out through GitHub OIDC trusted publishing and
+carry a provenance attestation, which `npm audit signatures` verifies. The tarball for any version
+can be checked against the registry record:
+
+```sh
+npm view dsh-git-activity@0.1.0 dist.integrity dist.shasum
+```
 
 ### From a local checkout
 
