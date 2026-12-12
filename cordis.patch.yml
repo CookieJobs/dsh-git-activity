@@ -9,3 +9,10 @@
       config:
         days: 14
         maxCommits: 30
+
+# 想每天早上收到摘要？取消下面两行注释（插件只会创建一次，不会重复）。
+#        morningBrief:
+#          time: '08:00'
+#          timeZone: Asia/Shanghai
+#          language: zh
+#          days: 1

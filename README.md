@@ -25,11 +25,21 @@ compact status line inside every Session so you never have to leave the conversa
 
 | Where | What it shows |
 | --- | --- |
-| **Sidebar → board icon** | The full board: overview strip, one row per workspace project (branch, ahead/behind, uncommitted count, daily commit histogram, last commit), and a merged commit timeline across all repositories. Switch 7 / 14 / 30-day windows. |
+| **Sidebar → board icon** | The full board: overview strip, one row per workspace project (branch, ahead/behind, uncommitted count, daily commit histogram, last commit, stale-work warnings), and a merged commit timeline. Switch 7 / 14 / 30-day windows. |
+| **"Since your last visit"** | On the first load of each visit, a banner counts what changed since you last opened the board, per project. Dismiss it and it stays gone until the next visit. |
+| **Click any commit** | Opens that commit in the right sidebar: author, line stats, per-file hunks with add/remove colouring. Works from the timeline and from a card's commit list. |
+| **Right sidebar detail** | A per-project tab: branch and upstream, changed files, daily histogram, full commit list. "Open full board" switches back. |
+| **Changed files → Session** | Every uncommitted file that a DSH Session touched is tagged with that Session; click the tag to jump to it. |
+| **Monorepos** | A workspace holding several repositories gets one labelled row per repository instead of a single merged view. |
+| **Stale warnings** | Per repository: no commit for N days, uncommitted changes sitting for N days, commits never pushed, a branch with no upstream. |
+| **Copy note** | Renders the current window as Markdown and copies it, ready for a PR, a stand-up note or a chat message. |
 | **Inside a Session** (under the composer) | One line for the current project: branch, uncommitted files, commits in the window, latest commit. Click it to open the detail panel. |
 | **New Session page** | A compact branch / uncommitted chip next to the workspace and preset controls, so you know the state before you type. |
-| **Right sidebar** | A detail tab for the project: branch and upstream, changed files, daily histogram, and its full commit list. "Open full board" switches to the board. |
-| **Agent tool** | `git_activity(days)` returns the same data, so you can just ask the agent what changed. |
+| **Agent tool** | `git_activity(days)` returns the board data; `git_activity_digest(days, language)` renders the Markdown note. Both read-only. |
+
+Clicking a commit opens it in the right sidebar, with per-file hunks:
+
+![The right-sidebar commit view: subject, author, added and deleted counts, and expandable per-file hunks with add and remove colouring](docs/diff.png)
 
 Hiding is supported too: projects you do not want to follow can be hidden from the board — they also
 drop out of the overview numbers, the timeline and the in-Session strip, and an "N hidden" control
@@ -102,6 +112,12 @@ Defaults live in `cordis.patch.yml`. To change them, override the same row id in
 | `gitTimeoutMs` | `6000` | Timeout for a single Git command |
 | `maxReposPerWorkspace` | `16` | Cap on repositories recognised inside one workspace |
 | `extraRepos` | `[]` | Absolute paths of repositories outside any workspace to include |
+| `staleCommitDays` | `30` | Warn when a repository has had no commit for this many days |
+| `staleDirtyDays` | `7` | Warn when uncommitted changes have been sitting this long |
+| `staleUnpushedDays` | `3` | Warn when commits have been unpushed this long |
+| `maxDiffLines` | `400` | Diff lines returned for one commit before truncating |
+| `maxDiffFiles` | `30` | Files returned for one commit |
+| `morningBrief` | off | Create a daily digest task; see below |
 
 ```yaml
 - insert:
@@ -114,6 +130,35 @@ Defaults live in `cordis.patch.yml`. To change them, override the same row id in
         extraRepos:
           - /Users/me/work/another-repo
 ```
+
+## Morning brief
+
+Give the agent a scheduled instruction and it can deliver a digest every morning — the ordinary
+`scheduled tasks` mechanism, visible and editable in DSH's Automations page:
+
+> Every morning at 8, summarise yesterday's repository activity.
+
+The agent calls `git_activity_digest` through a `schedule_create` task. Because the scheduled Session
+inherits the preset it was created from, the tool stays available at delivery time.
+
+A plugin should not add rows to your automation list behind your back, so the plugin never creates a
+task by itself. If you would rather declare it once in configuration, opt in explicitly:
+
+```yaml
+- insert:
+    - id: git-activity
+      name: 'dsh-git-activity'
+      config:
+        morningBrief:
+          time: '08:00'
+          timeZone: Asia/Shanghai
+          language: zh
+          days: 1
+```
+
+On activation the plugin looks for a task titled `dsh-git-activity · morning brief` and creates it only
+when it is missing, so restarts never duplicate it. Delete the task in Automations if you would rather
+manage it yourself; setting `morningBrief: false` stops the plugin from recreating it.
 
 ## Notes and limitations
 
@@ -132,6 +177,13 @@ Defaults live in `cordis.patch.yml`. To change them, override the same row id in
 - **The hidden list** is stored on the Host at `$DSH_HOME/git-activity/hidden.json` (default
   `~/.dsh/git-activity/hidden.json`), keyed by workspace id. Delete that file to clear it.
 - **The right-sidebar tab is per Session**, because DSH persists right-sidebar layouts per Session.
+- **Session attribution has a horizon.** DSH keeps a turn's changed-file list in Host memory only, so the
+  plugin records it as it happens into `$DSH_HOME/git-activity/attribution.json`. Files changed before
+  the plugin was installed, or before this Host process started, have no tag; the tag also names the
+  Session whose turn swept the change, not the exact write, so a file edited by two Sessions in the same
+  turn is attributed to whichever recorded last.
+- **Diff reading is read-only and bounded.** One commit returns at most `maxDiffFiles` files and
+  `maxDiffLines` lines; merge commits show no per-side diff. Nothing is fetched or written.
 
 ## Development
 

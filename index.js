@@ -20,9 +20,11 @@
  */
 
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync,
+} from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 
 /** 浏览器半身请求的路由前缀。 */
 const ROUTE_PREFIX = '/git-activity/api'
@@ -31,6 +33,11 @@ const MAX_BUFFER_BYTES = 8 * 1024 * 1024
 /** `git log` 的字段分隔符（不可打印字符，提交信息里不会出现）。 */
 const FIELD_SEP = '\u001f'
 const LOG_FORMAT = `%H${FIELD_SEP}%h${FIELD_SEP}%an${FIELD_SEP}%aI${FIELD_SEP}%s`
+/** unified diff 里属于「文件头」而不是内容的前缀：解析时整体跳过。 */
+const DIFF_HEADER_PREFIXES = [
+  'index ', 'old mode ', 'new mode ', 'deleted file mode ', 'new file mode ',
+  'similarity index ', 'dissimilarity index ', 'rename from ', 'rename to ', 'copy from ', 'copy to ',
+]
 /** 子目录扫描时跳过的目录名。 */
 const SKIP_DIRS = new Set([
   'node_modules', '.git', 'dist', 'build', 'out', 'target', 'vendor', '.next',
@@ -47,6 +54,41 @@ const DEFAULTS = {
   gitTimeoutMs: 6000,
   maxReposPerWorkspace: 16,
   extraRepos: [],
+  staleCommitDays: 30,
+  staleDirtyDays: 7,
+  staleUnpushedDays: 3,
+  maxDiffLines: 400,
+  maxDiffFiles: 30,
+  morningBrief: null,
+}
+
+/** 晨报任务的固定标题：用它认出「这个任务是我们建的」，避免重复创建。 */
+const MORNING_BRIEF_TITLE = 'dsh-git-activity · morning brief'
+
+/**
+ * 归一化 `morningBrief` 配置。
+ *
+ * 只有用户在自己的 patch 里显式写了这一项才会建定时任务 —— 插件不会在安装时
+ * 悄悄往用户的自动化列表里塞东西。
+ * @param {unknown} raw `false`/缺省 = 关闭；`true` = 用默认值；对象 = 自定义。
+ * @returns {null | { time: string, timeZone: string, language: 'zh'|'en', days: number }}
+ */
+function normalizeMorningBrief(raw) {
+  if (raw === undefined || raw === null || raw === false) return null
+  const source = raw === true ? {} : (typeof raw === 'object' ? raw : null)
+  if (source === null) return null
+  const time = typeof source.time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(source.time)
+    ? source.time
+    : '08:00'
+  const zone = typeof source.timeZone === 'string' && source.timeZone.trim() !== ''
+    ? source.timeZone.trim()
+    : Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  return {
+    time,
+    timeZone: zone,
+    language: source.language === 'en' ? 'en' : 'zh',
+    days: clampInt(source.days, 1, 1, 31),
+  }
 }
 
 /**
@@ -85,6 +127,154 @@ function writeHiddenIds(ids) {
   renameSync(temporary, file)
 }
 
+function seenStateFile() {
+  return join(stateDirectory(), 'seen.json')
+}
+
+/**
+ * 上一次「看过看板」的时间（ISO 字符串）。
+ *
+ * 这是「自上次查看以来的摘要」的基准：看板首次加载时读出它算增量，
+ * 随后客户端回写新的时间戳，下次打开才有新的增量可比。
+ * @returns {string | null} 读不到或格式不对就是 null（当作第一次打开）。
+ */
+function readSeenAt() {
+  try {
+    const parsed = JSON.parse(readFileSync(seenStateFile(), 'utf8'))
+    const at = parsed?.seenAt
+    return typeof at === 'string' && Number.isFinite(Date.parse(at)) ? at : null
+  } catch {
+    return null
+  }
+}
+
+/** 原子写「看过看板」的时间。 */
+function writeSeenAt(iso) {
+  const directory = stateDirectory()
+  mkdirSync(directory, { recursive: true })
+  const file = seenStateFile()
+  const temporary = `${file}.${process.pid}.tmp`
+  writeFileSync(temporary, JSON.stringify({ version: 1, seenAt: iso }, null, 2), 'utf8')
+  renameSync(temporary, file)
+}
+
+function attributionStateFile() {
+  return join(stateDirectory(), 'attribution.json')
+}
+
+/** 归属表保留多久（天）与最多多少条，防止无限增长。 */
+const ATTRIBUTION_MAX_AGE_DAYS = 30
+const ATTRIBUTION_MAX_ENTRIES = 5000
+
+/**
+ * 读「文件 → 最后改动它的会话」表。
+ *
+ * DSH 的 `workspaceChanges` 只把每一轮的改动留在 Host 内存里（会话关闭即丢），
+ * 所以这里在事件到达时自己记一份，重启后仍能给未提交改动标出「哪个会话动的」。
+ * @returns {Map<string, { sessionId: string, title: string, at: number, turn: number }>}
+ */
+function readAttribution() {
+  const map = new Map()
+  try {
+    const parsed = JSON.parse(readFileSync(attributionStateFile(), 'utf8'))
+    const entries = parsed?.entries
+    if (entries === null || typeof entries !== 'object') return map
+    const cutoff = Date.now() - ATTRIBUTION_MAX_AGE_DAYS * 86_400_000
+    for (const [path, value] of Object.entries(entries)) {
+      if (value === null || typeof value !== 'object') continue
+      if (typeof value.sessionId !== 'string' || !Number.isFinite(value.at)) continue
+      if (value.at < cutoff) continue
+      map.set(path, {
+        sessionId: value.sessionId,
+        title: typeof value.title === 'string' ? value.title : '',
+        at: value.at,
+        turn: Number.isFinite(value.turn) ? value.turn : 0,
+      })
+    }
+  } catch {
+    // 文件缺失或损坏都当作没有记录：这是增强信息，不值得报错。
+  }
+  return map
+}
+
+/** 原子写归属表；超过上限时保留最新的那些。 */
+function writeAttribution(map) {
+  const entries = [...map.entries()]
+    .sort((left, right) => right[1].at - left[1].at)
+    .slice(0, ATTRIBUTION_MAX_ENTRIES)
+  const payload = { version: 1, entries: Object.fromEntries(entries) }
+  const directory = stateDirectory()
+  mkdirSync(directory, { recursive: true })
+  const file = attributionStateFile()
+  const temporary = `${file}.${process.pid}.tmp`
+  writeFileSync(temporary, JSON.stringify(payload), 'utf8')
+  renameSync(temporary, file)
+}
+
+/**
+ * 监听 `workspace/changes` 事件，把「这一轮改了哪些文件」落到本地归属表。
+ *
+ * 只记本进程里活着的会话（Host 内存中才有文件清单）；插件装上之前的会话没有记录，
+ * 这是设计上的边界，界面会说明。
+ * @param {object} ctx Cordis Host 上下文。
+ * @param {{ info: Function, warn: Function }} log
+ * @returns {() => void} 清理函数。
+ */
+function mountAttributionCapture(ctx, log) {
+  const map = readAttribution()
+  let timer = null
+  let dirty = false
+
+  const flush = () => {
+    timer = null
+    if (!dirty) return
+    dirty = false
+    try {
+      writeAttribution(map)
+    } catch (error) {
+      log.warn(`git-activity: 归属表写入失败 ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  const schedule = () => {
+    dirty = true
+    if (timer !== null) return
+    timer = setTimeout(flush, 2000)
+    if (typeof timer.unref === 'function') timer.unref()
+  }
+
+  const listener = (session, event) => {
+    try {
+      if (event === null || event === undefined || event.type !== 'workspace/changes') return
+      const service = ctx.get('workspaceChanges')
+      if (service === undefined || service === null || typeof service.summary !== 'function') return
+      const summary = service.summary(session.id, event.seq)
+      if (summary === undefined || summary === null || !Array.isArray(summary.files)) return
+      const title = typeof session.header?.title === 'string' ? session.header.title : ''
+      const at = Number.isFinite(event.time) ? event.time : Date.now()
+      for (const file of summary.files) {
+        if (file === null || typeof file.path !== 'string') continue
+        const absolute = isAbsolute(file.path) ? file.path : resolve(summary.cwd ?? session.cwd ?? '', file.path)
+        map.set(absolute, { sessionId: session.id, title, at, turn: summary.turn ?? 0 })
+      }
+      schedule()
+    } catch {
+      // 归属是增强信息：任何异常都不该影响 Host 主流程。
+    }
+  }
+
+  const dispose = ctx.on('session/event', listener)
+  return () => {
+    if (timer !== null) clearTimeout(timer)
+    timer = null
+    try {
+      if (dirty) writeAttribution(map)
+    } catch {
+      // 卸载时的写入失败无需上报。
+    }
+    if (typeof dispose === 'function') dispose()
+  }
+}
+
 /** 把任意输入夹成合法整数。 */
 function clampInt(value, fallback, min, max) {
   const parsed = typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10)
@@ -108,6 +298,12 @@ function normalizeOptions(raw) {
     extraRepos: Array.isArray(source.extraRepos)
       ? source.extraRepos.filter(item => typeof item === 'string' && item.trim() !== '')
       : [],
+    staleCommitDays: clampInt(source.staleCommitDays, DEFAULTS.staleCommitDays, 1, 3650),
+    staleDirtyDays: clampInt(source.staleDirtyDays, DEFAULTS.staleDirtyDays, 1, 3650),
+    staleUnpushedDays: clampInt(source.staleUnpushedDays, DEFAULTS.staleUnpushedDays, 1, 3650),
+    maxDiffLines: clampInt(source.maxDiffLines, DEFAULTS.maxDiffLines, 20, 5000),
+    maxDiffFiles: clampInt(source.maxDiffFiles, DEFAULTS.maxDiffFiles, 1, 200),
+    morningBrief: normalizeMorningBrief(source.morningBrief),
   }
 }
 
@@ -142,9 +338,38 @@ function runGit(cwd, args, options) {
   })
 }
 
+/**
+ * 给未提交文件附上「最后改动它的会话」。
+ *
+ * 归属表按绝对路径记录，`git status` 给的是仓库相对路径，这里用仓库根拼回去。
+ * 找不到就不加字段 —— 宁可没有，也不给错。
+ * @param {object} dirty `parseStatus` 的结果。
+ * @param {string} root 仓库根。
+ * @param {Map<string, object>} attribution 归属表。
+ */
+function attachAttribution(dirty, root, attribution) {
+  if (attribution.size === 0) return
+  const entries = dirty.files ?? []
+  for (const file of entries) {
+    const absolute = join(root, file.path.replace(/\/+$/, ''))
+    let hit = attribution.get(absolute)
+    if (hit === undefined && file.path.endsWith('/')) {
+      // 未跟踪目录：命中目录里任意一个文件的归属即可。
+      for (const [path, value] of attribution) {
+        if (path.startsWith(`${absolute}/`)) {
+          if (hit === undefined || value.at > hit.at) hit = value
+        }
+      }
+    }
+    if (hit !== undefined) {
+      file.session = { id: hit.sessionId, title: hit.title, at: hit.at }
+    }
+  }
+}
+
 /** 把 `git status --porcelain` 的输出折成计数与少量文件条目。 */
 function parseStatus(output) {
-  const dirty = { total: 0, staged: 0, unstaged: 0, untracked: 0, files: [] }
+  const dirty = { total: 0, staged: 0, unstaged: 0, untracked: 0, files: [], paths: [] }
   for (const line of String(output).split('\n')) {
     if (line.trim() === '') continue
     const index = line[0] ?? ' '
@@ -160,6 +385,8 @@ function parseStatus(output) {
     if (dirty.files.length < 12) {
       dirty.files.push({ code: untracked ? '??' : `${index}${worktree}`.trim(), path: line.slice(3) })
     }
+    // 统计改动「放了多久」时要用到全部路径；上限防止超大工作区把内存拖住。
+    if (dirty.paths.length < 200) dirty.paths.push(line.slice(3))
   }
   return dirty
 }
@@ -289,6 +516,10 @@ function safeRealpath(target) {
  */
 async function readRepo(root, options) {
   const since = `${options.days} days ago`
+  const attribution = options.attribution instanceof Map ? options.attribution : null
+  const seenAt = typeof options.seenAt === 'string' && Number.isFinite(Date.parse(options.seenAt))
+    ? options.seenAt
+    : null
   const repo = {
     root,
     name: basename(root) || root,
@@ -302,6 +533,8 @@ async function readRepo(root, options) {
     lastCommit: null,
     commits: [],
     daily: [],
+    stale: null,
+    sinceSeen: null,
     error: null,
   }
 
@@ -318,13 +551,18 @@ async function readRepo(root, options) {
 
   const status = await runGit(root, ['status', '--porcelain'], options)
   note(status, 'status')
-  if (status.ok) repo.dirty = parseStatus(status.stdout)
+  if (status.ok) {
+    repo.dirty = parseStatus(status.stdout)
+    if (attribution !== null) attachAttribution(repo.dirty, root, attribution)
+  }
 
   if (!hasCommits) {
     // 还没有提交：`rev-parse --abbrev-ref HEAD` 会失败，用 symbolic-ref 拿分支名。
     const unborn = await runGit(root, ['symbolic-ref', '--short', 'HEAD'], options)
     if (unborn.ok) repo.branch = unborn.stdout.trim()
     repo.daily = buildDailySeries([], options.days)
+    repo.stale = computeStale(root, repo, options, Date.now())
+    delete repo.dirty.paths
     repo.error = problems.length > 0 ? problems.join('; ') : null
     return repo
   }
@@ -377,8 +615,95 @@ async function readRepo(root, options) {
     }
   }
 
+  // 「自上次查看以来」：只统计看得见的时间窗内的提交（更早的已被窗口排除）。
+  if (seenAt !== null) {
+    const recent = await runGit(root, [
+      'log', `--since=${seenAt}`, `--max-count=${options.maxCommits}`,
+      '--date-order', `--pretty=format:${LOG_FORMAT}`,
+    ], options)
+    if (recent.ok) {
+      const list = parseCommits(recent.stdout)
+      if (list.length > 0) {
+        repo.sinceSeen = {
+          commits: list.length,
+          latest: list.slice(0, 3).map(item => ({
+            short: item.short, subject: item.subject, at: item.at, author: item.author,
+          })),
+        }
+      }
+    }
+  }
+
+  repo.stale = computeStale(root, repo, options, Date.now())
+  delete repo.dirty.paths
   repo.error = problems.length > 0 ? problems.join('; ') : null
   return repo
+}
+
+/**
+ * 找出未提交改动里「最久没动」的那个文件的修改时间。
+ *
+ * 未提交的文件没有 Git 元数据，只能用文件系统 mtime 近似。改名后的旧路径、
+ * 已删除的文件 stat 会失败，直接跳过。
+ * @param {string} root 仓库根。
+ * @param {string[]} paths 相对仓库根的路径（`git status --porcelain` 的原始列）。
+ * @returns {number | null} 最早一次修改的时间戳；拿不到就是 null。
+ */
+function oldestChangeTime(root, paths) {
+  let oldest = null
+  for (const path of paths.slice(0, 60)) {
+    // status 对未跟踪目录给出的是 `dir/`，去掉尾斜杠也能 stat。
+    const target = join(root, path.replace(/\/+$/, ''))
+    try {
+      const stat = statSync(target)
+      if (oldest === null || stat.mtimeMs < oldest) oldest = stat.mtimeMs
+    } catch {
+      // 文件可能已被删除或在权限之外，跳过即可。
+    }
+  }
+  return oldest
+}
+
+/**
+ * 计算一个仓库的「陈旧信号」：长期没提交、改动放了太久、提交了没推、分支没有上游。
+ *
+ * 阈值来自配置；这里只产出事实与信号种类，具体文案由界面本地化。
+ * @param {string} root 仓库根。
+ * @param {object} repo `readRepo` 的中间结果（需要 branch/upstream/ahead/lastCommit/dirty）。
+ * @param {object} options 归一化配置。
+ * @param {number} nowMs 当前时间。
+ */
+function computeStale(root, repo, options, nowMs) {
+  const dayMs = 86_400_000
+  const days = value => (Number.isFinite(value) ? Math.max(0, Math.round((nowMs - value) / dayMs)) : null)
+  const stale = { daysSinceCommit: null, daysSinceDirty: null, unpushed: 0, signals: [] }
+
+  if (repo.lastCommit !== null) {
+    stale.daysSinceCommit = days(Date.parse(repo.lastCommit.at))
+    if (stale.daysSinceCommit !== null && stale.daysSinceCommit >= options.staleCommitDays) {
+      stale.signals.push({ kind: 'no-commit', days: stale.daysSinceCommit })
+    }
+    // 「提交了但一直没推」比「没提交」更隐蔽：只看 ahead 会天天报警，所以要求也放了几天。
+    if (repo.ahead > 0) {
+      stale.unpushed = repo.ahead
+      if (stale.daysSinceCommit !== null && stale.daysSinceCommit >= options.staleUnpushedDays) {
+        stale.signals.push({ kind: 'unpushed', days: stale.daysSinceCommit, count: repo.ahead })
+      }
+    }
+  }
+
+  if (repo.branch !== '' && repo.detached !== true && repo.upstream === null) {
+    stale.signals.push({ kind: 'no-upstream' })
+  }
+
+  if (Array.isArray(repo.dirty.paths) && repo.dirty.paths.length > 0) {
+    stale.daysSinceDirty = days(oldestChangeTime(root, repo.dirty.paths))
+    if (stale.daysSinceDirty !== null && stale.daysSinceDirty >= options.staleDirtyDays) {
+      stale.signals.push({ kind: 'dirty', days: stale.daysSinceDirty })
+    }
+  }
+
+  return stale
 }
 
 /** git 在空仓库、无上游、未跟踪状态下的正常报错，不算失败。 */
@@ -431,19 +756,27 @@ async function buildWorkspaceProject(workspace, options, claimedRoots) {
 /** 汇总所有 Workspace（以及额外配置的仓库）的看板数据。 */
 async function collectBoard(options, deps) {
   const startedAt = Date.now()
+  const seenAt = typeof deps?.seenAt === 'function' ? deps.seenAt() : null
+  // 增量只在「上次查看」落在合理范围内时才有意义；太久以前就不打扰了。
+  const sinceUsable = seenAt !== null && Date.now() - Date.parse(seenAt) < 30 * 86_400_000
+  const attribution = typeof deps?.attribution === 'function' ? deps.attribution() : null
+  const scanOptions = {
+    ...(sinceUsable ? { ...options, seenAt } : options),
+    ...(attribution instanceof Map ? { attribution } : {}),
+  }
   const workspaces = typeof deps?.listWorkspaces === 'function' ? deps.listWorkspaces() : []
   const projects = []
   const claimedRoots = new Set()
 
   for (const workspace of workspaces) {
-    const project = await buildWorkspaceProject(workspace, options, claimedRoots)
+    const project = await buildWorkspaceProject(workspace, scanOptions, claimedRoots)
     projects.push(project)
   }
 
   for (const extra of options.extraRepos) {
     const target = extra.trim()
     if (target === '' || !existsSync(target)) continue
-    const discovered = await discoverRepoRoots(target, { ...options, scanChildren: false })
+    const discovered = await discoverRepoRoots(target, { ...scanOptions, scanChildren: false })
     const root = discovered.roots[0] ?? discovered.ancestorRoot
     if (root === null || root === undefined || claimedRoots.has(root)) continue
     claimedRoots.add(root)
@@ -456,7 +789,7 @@ async function collectBoard(options, deps) {
       lastSessionAt: null,
       status: 'ok',
       parentRepo: null,
-      repos: [await readRepo(root, options)],
+      repos: [await readRepo(root, scanOptions)],
       error: null,
     })
   }
@@ -483,6 +816,34 @@ async function collectBoard(options, deps) {
     sessions: visible.reduce((sum, project) => sum + project.sessions, 0),
   }
 
+  // 「自上次查看以来」：把各仓库的增量折成一行摘要，另带每个项目的明细供卡片展示。
+  let since = null
+  if (sinceUsable) {
+    const perProject = visible
+      .filter(project => project.repos.some(repo => repo.sinceSeen !== null))
+      .map(project => ({
+        id: project.id,
+        title: project.title,
+        commits: project.repos.reduce(
+          (sum, repo) => sum + (repo.sinceSeen === null ? 0 : repo.sinceSeen.commits), 0,
+        ),
+        latest: project.repos
+          .flatMap(repo => (repo.sinceSeen === null ? [] : repo.sinceSeen.latest))
+          .slice(0, 3),
+      }))
+    since = {
+      at: seenAt,
+      ageHours: Math.max(0, Math.round((Date.now() - Date.parse(seenAt)) / 3_600_000)),
+      commits: perProject.reduce((sum, item) => sum + item.commits, 0),
+      projects: perProject.length,
+      dirtyFiles: totals.uncommittedFiles,
+      items: perProject,
+    }
+  }
+
+  // 全仓库的陈旧信号汇总：卡片用明细，顶部用计数。
+  const staleRepos = repos.filter(repo => (repo.stale?.signals?.length ?? 0) > 0)
+
   // 最近活跃的项目排前面：有提交的按最新提交时间，没有的按会话更新时间。
   const recency = project => {
     const times = project.repos
@@ -504,6 +865,8 @@ async function collectBoard(options, deps) {
     totals,
     projects: visible,
     hidden,
+    since,
+    staleRepos: staleRepos.length,
   }
 }
 
@@ -638,6 +1001,310 @@ function createProjectLoader(deps, options) {
   }
 }
 
+/**
+ * 把 unified diff 文本解析成「文件 → 行」结构，供界面直接渲染。
+ *
+ * 只做分类与截断，不重排内容：`hunk` 是 `@@` 头，`add`/`del`/`ctx` 是三态行，
+ * `meta` 是 `\ No newline` 之类的附注。超过上限时停止收集并标记 `truncated`。
+ * @param {string} text `git show --patch --format=` 的输出。
+ * @param {object} options 归一化配置（取 maxDiffFiles / maxDiffLines）。
+ */
+function parseUnifiedDiff(text, options) {
+  const files = []
+  let current = null
+  let lineBudget = options.maxDiffLines
+  let truncated = false
+
+  for (const line of String(text).split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      if (files.length >= options.maxDiffFiles) {
+        truncated = true
+        break
+      }
+      // `diff --git a/x b/x`：先取 a 侧，等下用 +++ 覆盖成更准的路径。
+      const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(line)
+      current = {
+        path: match === null ? line.slice(11) : match[2],
+        oldPath: match === null ? null : match[1],
+        binary: false,
+        added: 0,
+        deleted: 0,
+        lines: [],
+      }
+      files.push(current)
+      continue
+    }
+    if (current === null) continue
+
+    if (line.startsWith('+++ ')) {
+      const target = line.slice(4).trim()
+      if (target !== '/dev/null') current.path = target.replace(/^b\//, '')
+      continue
+    }
+    if (line.startsWith('--- ')) continue
+    // diff 头部（index/mode/rename/新建/删除）不是内容行，不该混进 hunk 里。
+    if (DIFF_HEADER_PREFIXES.some(prefix => line.startsWith(prefix))) {
+      const renamed = /^rename (?:from|to) (.+)$/.exec(line)
+      if (renamed !== null && renamed[1] !== current.path) current.oldPath = current.oldPath ?? current.path
+      continue
+    }
+    if (line.startsWith('Binary files ') || line === 'GIT binary patch') {
+      current.binary = true
+      continue
+    }
+    if (line.startsWith('@@')) {
+      if (lineBudget <= 0) { truncated = true; continue }
+      current.lines.push({ kind: 'hunk', text: line })
+      lineBudget -= 1
+      continue
+    }
+    if (line.startsWith('+')) {
+      if (lineBudget <= 0) { truncated = true; continue }
+      current.lines.push({ kind: 'add', text: line.slice(1) })
+      current.added += 1
+      lineBudget -= 1
+      continue
+    }
+    if (line.startsWith('-')) {
+      if (lineBudget <= 0) { truncated = true; continue }
+      current.lines.push({ kind: 'del', text: line.slice(1) })
+      current.deleted += 1
+      lineBudget -= 1
+      continue
+    }
+    if (line.startsWith('\\')) {
+      current.lines.push({ kind: 'meta', text: line.slice(1).trim() })
+      continue
+    }
+    if (lineBudget <= 0) { truncated = true; continue }
+    current.lines.push({ kind: 'ctx', text: line.startsWith(' ') ? line.slice(1) : line })
+    lineBudget -= 1
+  }
+
+  return { files, truncated }
+}
+
+/**
+ * 读一条提交的元信息、文件统计与 diff。
+ *
+ * 只接受合法 SHA；仓库根由调用方核对（必须来自已扫描到的仓库）。
+ * @param {string} root 仓库根目录。
+ * @param {string} sha 提交 SHA（7-40 位十六进制）。
+ * @param {object} options 归一化配置。
+ */
+async function loadCommitDiff(root, sha, options) {
+  if (!/^[0-9a-f]{7,40}$/i.test(sha)) {
+    return { ok: false, status: 400, error: 'sha 必须是 7-40 位十六进制' }
+  }
+
+  const meta = await runGit(root, ['show', '-s', `--pretty=format:${LOG_FORMAT}`, sha], options)
+  if (!meta.ok) {
+    // 短 SHA 不存在时会报 ambiguous argument；对外统一成「找不到」。
+    return { ok: false, status: 404, error: '找不到这条提交' }
+  }
+  const [commit] = parseCommits(meta.stdout)
+  if (commit === undefined) return { ok: false, status: 404, error: '找不到这条提交' }
+
+  const [numstat, patch, parents] = await Promise.all([
+    runGit(root, ['show', '--numstat', '--format=', sha], options),
+    runGit(root, ['show', '--patch', '--format=', '--no-color', '--no-ext-diff', sha], options),
+    runGit(root, ['rev-list', '--parents', '-n', '1', sha], options),
+  ])
+
+  const parsed = patch.ok ? parseUnifiedDiff(patch.stdout, options) : { files: [], truncated: false }
+
+  // numstat 给出准确的增删行数（二进制文件是 `-`），比数 diff 行更可靠。
+  const stats = new Map()
+  let totalAdded = 0
+  let totalDeleted = 0
+  if (numstat.ok) {
+    for (const line of numstat.stdout.split('\n')) {
+      if (line.trim() === '') continue
+      const [added, deleted, ...rest] = line.split('\t')
+      const filePath = rest.join('\t')
+      const binary = added === '-' || deleted === '-'
+      const plus = binary ? 0 : clampInt(added, 0, 0, 10_000_000)
+      const minus = binary ? 0 : clampInt(deleted, 0, 0, 10_000_000)
+      totalAdded += plus
+      totalDeleted += minus
+      stats.set(filePath, { added: plus, deleted: minus, binary })
+    }
+  }
+
+  for (const file of parsed.files) {
+    const stat = stats.get(file.path)
+    if (stat !== undefined) {
+      file.added = stat.added
+      file.deleted = stat.deleted
+      file.binary = file.binary || stat.binary
+    }
+  }
+
+  const parentLine = parents.ok ? parents.stdout.trim().split(/\s+/).slice(1) : []
+  return {
+    ok: true,
+    repo: root,
+    commit: {
+      sha: commit.sha,
+      short: commit.short,
+      author: commit.author,
+      at: commit.at,
+      subject: commit.subject,
+    },
+    isMerge: parentLine.length > 1,
+    filesChanged: stats.size > 0 ? stats.size : parsed.files.length,
+    insertions: totalAdded,
+    deletions: totalDeleted,
+    files: parsed.files,
+    truncated: parsed.truncated,
+  }
+}
+
+/** 周报/晨报的文案。结构相同，只有标题与标签分语言。 */
+const DIGEST_COPY = {
+  zh: {
+    title: '项目进展',
+    window: '近 {days} 天',
+    summary: '共 {projects} 个项目、{repos} 个 Git 仓库；{commits} 个提交，{dirty} 处未提交改动分布在 {dirtyRepos} 个仓库。',
+    commits: '提交（{count}）',
+    noCommits: '这个窗口内没有提交。',
+    dirty: '未提交改动（{count}）',
+    stale: '需要留意',
+    signals: {
+      'no-commit': '已有 {days} 天没有提交',
+      unpushed: '{count} 个提交已 {days} 天未推送',
+      dirty: '未提交改动已放了 {days} 天',
+      'no-upstream': '当前分支没有设置上游（push 不会自动有目标）',
+    },
+    footer: '由 dsh-git-activity 生成 · {time} · 只读扫描本地 Git',
+    more: '……另有 {count} 条提交未列出',
+  },
+  en: {
+    title: 'Project activity',
+    window: 'last {days} days',
+    summary: '{projects} projects, {repos} Git repositories: {commits} commits, {dirty} uncommitted changes in {dirtyRepos} repositories.',
+    commits: 'Commits ({count})',
+    noCommits: 'No commits in this window.',
+    dirty: 'Uncommitted ({count})',
+    stale: 'Worth a look',
+    signals: {
+      'no-commit': 'No commit for {days} days',
+      unpushed: '{count} unpushed for {days} d',
+      dirty: 'Uncommitted changes sitting for {days} days',
+      'no-upstream': 'This branch has no upstream, so push has no default target',
+    },
+    footer: 'Generated by dsh-git-activity · {time} · read-only local Git scan',
+    more: '…and {count} more commits not listed',
+  },
+}
+
+/** 用 `{name}` 占位符填参数（Host 侧不依赖 Client locale 服务）。 */
+function fillTemplate(template, params) {
+  return String(template).replace(/\{(\w+)\}/g, (match, name) => (
+    params !== null && params !== undefined && Object.prototype.hasOwnProperty.call(params, name)
+      ? String(params[name])
+      : match
+  ))
+}
+
+/** 相对时间，周报里用短句式，不依赖界面语言包。 */
+function digestRelative(iso, nowMs, language) {
+  const at = Date.parse(iso)
+  if (!Number.isFinite(at)) return ''
+  const minutes = Math.max(0, Math.round((nowMs - at) / 60_000))
+  if (language === 'zh') {
+    if (minutes < 60) return `${minutes} 分钟前`
+    const hours = Math.round(minutes / 60)
+    if (hours < 24) return `${hours} 小时前`
+    return `${Math.round(hours / 24)} 天前`
+  }
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${hours} h ago`
+  return `${Math.round(hours / 24)} d ago`
+}
+
+/**
+ * 把看板数据渲染成 Markdown 摘要（周报 / 晨报共用）。
+ * @param {object} board `collectBoard` 的返回值。
+ * @param {{ days: number, language: 'zh' | 'en', nowMs: number, maxCommits: number }} options
+ * @returns {string} Markdown 文本。
+ */
+function buildDigest(board, options) {
+  const copy = DIGEST_COPY[options.language] ?? DIGEST_COPY.en
+  const nowMs = options.nowMs
+  const lines = []
+
+  lines.push(`# ${copy.title} · ${fillTemplate(copy.window, { days: options.days })}`)
+  lines.push('')
+  if (board.totals.repos > 0) {
+    lines.push(fillTemplate(copy.summary, {
+      projects: board.totals.workspaces,
+      repos: board.totals.repos,
+      commits: board.totals.commits,
+      dirty: board.totals.uncommittedFiles,
+      dirtyRepos: board.totals.dirtyRepos,
+    }))
+    lines.push('')
+  }
+
+  for (const project of board.projects) {
+    const repos = project.repos ?? []
+    if (repos.length === 0) continue
+    lines.push(`## ${project.title}`)
+    lines.push('')
+    for (const repo of repos) {
+      const head = []
+      if (repo.branch !== '') head.push(`\`${repo.branch}\``)
+      head.push(fillTemplate(copy.commits, { count: repo.commitsInRange }))
+      if (repo.dirty.total > 0) head.push(fillTemplate(copy.dirty, { count: repo.dirty.total }))
+      lines.push(`- ${head.join(' · ')}`)
+      if (repo.commits.length === 0) {
+        lines.push(`  ${copy.noCommits}`)
+      } else {
+        for (const commit of repo.commits.slice(0, options.maxCommits)) {
+          const when = digestRelative(commit.at, nowMs, options.language)
+          lines.push(`  - \`${commit.short}\` ${commit.subject} — ${when}`)
+        }
+        const hidden = repo.commitsInRange - Math.min(repo.commits.length, options.maxCommits)
+        if (hidden > 0) lines.push(`  ${fillTemplate(copy.more, { count: hidden })}`)
+      }
+      const signals = repo.stale?.signals ?? []
+      for (const signal of signals) {
+        const text = fillTemplate(copy.signals[signal.kind] ?? signal.kind, signal)
+        lines.push(`  - ⚠️ ${text}`)
+      }
+    }
+    lines.push('')
+  }
+
+  lines.push('---')
+  // 用本地时间 + 偏移量：定时摘要在早上读，UTC 会让人对不上钟。
+  const stamp = new Date(nowMs)
+  const offsetMinutes = -stamp.getTimezoneOffset()
+  const sign = offsetMinutes >= 0 ? '+' : '-'
+  const pad = value => String(Math.trunc(Math.abs(value))).padStart(2, '0')
+  const localTime = `${stamp.getFullYear()}-${pad(stamp.getMonth() + 1)}-${pad(stamp.getDate())} `
+    + `${pad(stamp.getHours())}:${pad(stamp.getMinutes())} `
+    + `(${sign}${pad(offsetMinutes / 60)}:${pad(offsetMinutes % 60)})`
+  lines.push(fillTemplate(copy.footer, { time: localTime }))
+  return lines.join('\n')
+}
+
+/** 纯文本响应（Markdown 摘要用）。 */
+function sendText(res, status, body, contentType) {
+  if (res.headersSent === true) {
+    res.destroy()
+    return
+  }
+  res.writeHead(status, {
+    'content-type': contentType,
+    'cache-control': 'no-store',
+    'content-length': Buffer.byteLength(body),
+  })
+  res.end(body)
+}
+
 /** 统一 JSON 响应。 */
 function sendJson(res, status, body) {
   if (res.headersSent === true) {
@@ -681,7 +1348,7 @@ function rejectUnauthorized(connection, req) {
 }
 
 /** 构造看板路由：整块看板、单个工作区、隐藏/恢复。 */
-function createRouteHandler(ctx, loadBoard, loadProject) {
+function createRouteHandler(ctx, loadBoard, loadProject, options) {
   return async function handleBoardRequest(req, res) {
     try {
       const rejection = rejectUnauthorized(ctx.get('connection'), req)
@@ -691,7 +1358,8 @@ function createRouteHandler(ctx, loadBoard, loadProject) {
       }
       const url = new URL(req.url ?? '/', 'http://localhost')
       const relative = url.pathname.slice(ROUTE_PREFIX.length).replace(/^\/+/, '')
-      if (relative !== '' && relative !== 'board' && relative !== 'hidden' && relative !== 'project') {
+      const known = new Set(['', 'board', 'hidden', 'project', 'seen', 'commit', 'digest'])
+      if (!known.has(relative)) {
         sendJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: `no route for ${url.pathname}` } })
         return
       }
@@ -707,8 +1375,53 @@ function createRouteHandler(ctx, loadBoard, loadProject) {
         sendJson(res, 200, await loadProject(workspaceId, days, force))
         return
       }
+      // ① 一条提交的 diff：仓库必须来自已扫描到的项目，避免用参数读任意路径。
+      if (req.method === 'GET' && relative === 'commit') {
+        const repo = url.searchParams.get('repo')
+        const sha = url.searchParams.get('sha')
+        if (repo === null || repo === '' || sha === null || sha === '') {
+          sendJson(res, 400, { ok: false, error: { code: 'BAD_REQUEST', message: 'repo 与 sha 均必填' } })
+          return
+        }
+        const board = await loadBoard(days, false)
+        const roots = new Set(
+          board.projects.flatMap(project => project.repos.map(item => item.root)),
+        )
+        if (!roots.has(repo)) {
+          sendJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: '未知仓库' } })
+          return
+        }
+        const diff = await loadCommitDiff(repo, sha, options)
+        sendJson(res, diff.ok ? 200 : diff.status ?? 500, diff.ok
+          ? diff
+          : { ok: false, error: { code: 'NOT_FOUND', message: diff.error } })
+        return
+      }
+
+      // ⑤ 周报 / 晨报：同一份数据渲染成 Markdown，可直接贴到 PR 或群里。
+      if (req.method === 'GET' && relative === 'digest') {
+        const language = url.searchParams.get('lang') === 'en' ? 'en' : 'zh'
+        const board = await loadBoard(days, force)
+        const markdown = buildDigest(board, {
+          days,
+          language,
+          nowMs: Date.now(),
+          maxCommits: clampInt(url.searchParams.get('commits'), 8, 1, 50),
+        })
+        sendText(res, 200, markdown, 'text/markdown; charset=utf-8')
+        return
+      }
+
       if (req.method === 'GET') {
         sendJson(res, 200, await loadBoard(days, force))
+        return
+      }
+
+      // ② 记录「看过看板」的时间，供下次算增量。不返回看板，省一次扫描。
+      if (req.method === 'POST' && relative === 'seen') {
+        const at = new Date().toISOString()
+        writeSeenAt(at)
+        sendJson(res, 200, { ok: true, seenAt: at })
         return
       }
       if (req.method === 'POST' && relative === 'hidden') {
@@ -854,16 +1567,151 @@ function registerAgentTool(scoped, loadBoard, defaults) {
 }
 
 /**
+ * 注册 `git_activity_digest` Agent 工具：把看板渲染成 Markdown 摘要。
+ *
+ * 周报（人工触发）和晨报（定时 prompt 触发）都用它，避免两套逻辑。
+ * `language` 由调用方传入 —— Host 侧读不到界面语言，也不该猜。
+ * @param {object} scoped 带 `tools` 的上下文。
+ * @param {Function} loadBoard 看板加载器。
+ * @param {object} defaults 归一化配置。
+ */
+function registerDigestTool(scoped, loadBoard, defaults) {
+  scoped.effect(() => scoped.tools.register({
+    name: 'git_activity_digest',
+    description:
+      'Render a Markdown digest of recent project activity: per-project branches, commit lists, '
+      + 'uncommitted changes and stale-work warnings. Use it for a standup note, a weekly report, '
+      + 'or a scheduled morning brief. Read-only local Git.',
+    parameters: {
+      type: 'object',
+      properties: {
+        days: {
+          type: 'integer',
+          description: `Window in days (1-365). Defaults to ${defaults.days}.`,
+        },
+        language: {
+          type: 'string',
+          enum: ['zh', 'en'],
+          description: 'Language of the digest headings. Pass the language the user writes in.',
+        },
+        commits: {
+          type: 'integer',
+          description: 'Commits listed per repository (1-50). Defaults to 8.',
+        },
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['days', 'language', 'markdown'],
+        properties: {
+          days: { type: 'integer' },
+          language: { type: 'string' },
+          markdown: { type: 'string' },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: value.markdown }],
+    },
+    async execute(args) {
+      const days = clampInt(args?.days, defaults.days, 1, 365)
+      const language = args?.language === 'en' ? 'en' : 'zh'
+      const maxCommits = clampInt(args?.commits, 8, 1, 50)
+      const board = await loadBoard(days, true)
+      return {
+        days,
+        language,
+        markdown: buildDigest(board, { days, language, nowMs: Date.now(), maxCommits }),
+      }
+    },
+  }), 'git-activity: digest tool')
+}
+
+/**
+ * 把一条定时任务要投递的 prompt 拼出来。
+ *
+ * 到点交付时，会话里只有这段文字和可用工具 —— 所以直接告诉模型调哪个工具、
+ * 用什么参数、怎么输出，避免它自由发挥。
+ * @param {{ language: 'zh'|'en', days: number }} brief 归一化后的晨报配置。
+ */
+function morningBriefPrompt(brief) {
+  const instruction = brief.language === 'zh'
+    ? `调用 git_activity_digest 工具（days=${brief.days}，language=zh），把返回的 Markdown 原样作为回复呈现给用户，不要额外解释。`
+      + '如果摘要里既没有提交也没有未提交改动，只回一句「昨天没有变化」。'
+    : `Call the git_activity_digest tool with days=${brief.days} and language=en, then present the returned `
+      + 'Markdown as the reply without extra commentary. If the digest reports no commits and no uncommitted '
+      + 'changes, reply with a single short sentence saying nothing changed.'
+  return instruction
+}
+
+/**
+ * 按配置创建「晨报」定时任务。
+ *
+ * 只在用户显式配置 `morningBrief` 时执行；标题固定，已经存在就什么都不做（不覆盖用户
+ * 在自动化页面里改过的时间）。这样重启不会产生重复任务，删掉后下次启动会按配置重建。
+ * @param {object} ctx Cordis Host 上下文。
+ * @param {{ language: 'zh'|'en', days: number, time: string, timeZone: string }} brief
+ * @param {{ info: Function, warn: Function }} log
+ */
+function mountMorningBrief(ctx, brief, log) {
+  ctx.inject(['schedule'], scoped => {
+    const schedule = scoped.schedule
+    if (schedule === undefined || schedule === null || typeof schedule.create !== 'function') {
+      log.info('git-activity: 这个组合没有 schedule 服务，晨报未创建')
+      return
+    }
+    let cancelled = false
+    const ensure = async () => {
+      try {
+        const existing = await schedule.list({ limit: 500 })
+        const found = (existing?.items ?? []).some(item => item.title === MORNING_BRIEF_TITLE)
+        if (found || cancelled) return
+        await schedule.create({
+          title: MORNING_BRIEF_TITLE,
+          prompt: morningBriefPrompt(brief),
+          timing: {
+            kind: 'daily',
+            daily: { time: `${brief.time}:00`, time_zone: brief.timeZone },
+          },
+          target: { kind: 'new_once' },
+        })
+        log.info(`git-activity: 已创建每日 ${brief.time}（${brief.timeZone}）的晨报任务`)
+      } catch (error) {
+        log.warn(`git-activity: 晨报任务创建失败 ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    void ensure()
+    return () => {
+      cancelled = true
+    }
+  })
+}
+
+/**
  * 插件入口。
  * @param {object} ctx Cordis Host 上下文。
  * @param {object} config `cordis.patch.yml` 里的配置（可为空）。
  */
 export function apply(ctx, config) {
   const options = normalizeOptions(config)
+  const logger = ctx.get('logger')
+  const log = {
+    info: message => (logger?.info === undefined ? undefined : logger.info(message)),
+    warn: message => (logger?.warn === undefined ? console.warn(message) : logger.warn(message)),
+  }
 
   // Workspace 注册表是可选依赖：没有它时退回默认工作目录，插件依旧可用。
+  let attributionCache = { map: new Map(), at: 0 }
   const deps = {
     hiddenIds: () => readHiddenIds(),
+    seenAt: () => readSeenAt(),
+    // 归属表给每次扫描用；缓存 5 秒，避免轮询时反复读盘。
+    attribution() {
+      if (Date.now() - attributionCache.at > 5000) {
+        attributionCache = { map: readAttribution(), at: Date.now() }
+      }
+      return attributionCache.map
+    },
     listWorkspaces() {
       const registry = ctx.get('workspaceRegistry')
       if (registry !== undefined && registry !== null && typeof registry.list === 'function') {
@@ -892,7 +1740,7 @@ export function apply(ctx, config) {
       const remove = scoped.webServer.register({
         kind: 'prefix',
         path: ROUTE_PREFIX,
-        handler: createRouteHandler(scoped, loadBoard, loadProject),
+        handler: createRouteHandler(scoped, loadBoard, loadProject, options),
       })
       return () => {
         try {
@@ -904,9 +1752,18 @@ export function apply(ctx, config) {
     }, 'git-activity: board route')
   })
 
+  // ③ 记录「哪一轮改了哪些文件」，供未提交改动标注来源会话。
+  ctx.effect(() => mountAttributionCapture(ctx, log), 'git-activity: change attribution')
+
+  // ⑥ 晨报：只有用户在配置里显式开启才创建。
+  if (options.morningBrief !== null) {
+    mountMorningBrief(ctx, options.morningBrief, log)
+  }
+
   ctx.inject(['tools'], scoped => {
     try {
       registerAgentTool(scoped, loadBoard, options)
+      registerDigestTool(scoped, loadBoard, options)
     } catch {
       // 工具是可选增益，注册失败不影响看板。
     }

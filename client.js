@@ -26,6 +26,9 @@ window.__ModuleLoader__.load({
     /** 右侧栏 tab 类型的 id 与 kind（页面类型，按 kind 打开）。 */
     const TAB_ID = 'dsh-git-activity'
     const TAB_KIND = 'git-activity'
+    /** 提交 diff 用独立的 tab 类型，避免和项目详情互相顶掉。 */
+    const TAB_ID_DIFF = 'dsh-git-activity-diff'
+    const TAB_KIND_DIFF = 'git-activity-diff'
     const API_BASE = '/git-activity/api'
     const LOCALE_NS = 'git-activity'
     const POLL_MS = 30_000
@@ -71,6 +74,8 @@ window.__ModuleLoader__.load({
       'card.showFiles': 'Show changed files',
       'card.hideFiles': 'Hide files',
       'card.files': 'Changed files',
+      'file.session': 'from {name}',
+      'file.sessionHint': 'Open the Session that changed this file',
       'card.truncated': 'Showing the latest {shown} of {total}',
       'card.missing': 'Directory is missing',
       'card.error': 'Could not read this repository: {message}',
@@ -85,6 +90,32 @@ window.__ModuleLoader__.load({
       'hidden.hint': 'Hidden projects are left out of the overview and the commit timeline. They stay listed here until you restore them.',
       'hidden.allHidden': 'Every project is hidden',
       'hidden.emptyBody': 'Restore one below to see its activity again.',
+      'since.title': '{commits} new commits since {when}',
+      'since.titleOne': '1 new commit since {when}',
+      'since.projects': 'in {n} project(s)',
+      'since.hoursAgo': '{n} h ago',
+      'since.daysAgo': '{n} d ago',
+      'since.minutesAgo': '{n} min ago',
+      'since.dismiss': 'Dismiss',
+      'stale.noCommit': 'No commit for {days} d',
+      'stale.unpushed': '{count} unpushed for {days} d',
+      'stale.dirty': 'Uncommitted for {days} d',
+      'stale.noUpstream': 'No upstream',
+      'stale.summary': '{n} repository(ies) worth a look',
+      'diff.title': 'Commit',
+      'diff.loading': 'Loading the diff…',
+      'diff.failed': 'Could not load this commit',
+      'diff.files': '{n} file(s) changed',
+      'diff.noPatch': 'This commit has no textual diff',
+      'diff.merge': 'Merge commit — per-side changes are not shown',
+      'diff.binary': 'Binary file',
+      'diff.truncated': 'Diff truncated at {n} lines. Open the repository for the full change.',
+      'diff.openInBoard': 'Back to the board',
+      'diff.hint': 'Click a commit to read its diff',
+      'digest.copy': 'Copy note',
+      'digest.copying': 'Preparing…',
+      'digest.copied': 'Copied',
+      'digest.failed': 'Copy failed',
       'strip.commits': '{count} commits / {days}d',
       'strip.openDetail': 'Open details',
       'detail.openBoard': 'Open full board',
@@ -147,6 +178,8 @@ window.__ModuleLoader__.load({
       'card.showFiles': '查看改动文件',
       'card.hideFiles': '收起文件',
       'card.files': '改动文件',
+      'file.session': '来自 {name}',
+      'file.sessionHint': '打开改动这个文件的会话',
       'card.truncated': '仅显示最近 {shown} 条（共 {total} 条）',
       'card.missing': '目录不存在',
       'card.error': '读取仓库失败：{message}',
@@ -161,6 +194,32 @@ window.__ModuleLoader__.load({
       'hidden.hint': '隐藏的项目不计入概览和提交时间线，但仍留在这个列表里，随时可以恢复。',
       'hidden.allHidden': '所有项目都已隐藏',
       'hidden.emptyBody': '在下面恢复一个项目即可重新显示。',
+      'since.title': '自 {when} 以来新增 {commits} 个提交',
+      'since.titleOne': '自 {when} 以来新增 1 个提交',
+      'since.projects': '分布在 {n} 个项目',
+      'since.hoursAgo': '{n} 小时前',
+      'since.daysAgo': '{n} 天前',
+      'since.minutesAgo': '{n} 分钟前',
+      'since.dismiss': '知道了',
+      'stale.noCommit': '{days} 天没提交',
+      'stale.unpushed': '{count} 个提交 {days} 天未推',
+      'stale.dirty': '改动放了 {days} 天',
+      'stale.noUpstream': '无上游分支',
+      'stale.summary': '{n} 个仓库需要留意',
+      'diff.title': '提交',
+      'diff.loading': '正在读取 diff…',
+      'diff.failed': '这条提交读取失败',
+      'diff.files': '{n} 个文件改动',
+      'diff.noPatch': '这条提交没有文本 diff',
+      'diff.merge': '合并提交 —— 不展示逐侧改动',
+      'diff.binary': '二进制文件',
+      'diff.truncated': 'diff 已截断到 {n} 行，完整改动请在仓库里查看。',
+      'diff.openInBoard': '回到看板',
+      'diff.hint': '点一条提交即可看改动',
+      'digest.copy': '复制周报',
+      'digest.copying': '正在生成…',
+      'digest.copied': '已复制',
+      'digest.failed': '复制失败',
       'strip.commits': '近 {days} 天 {count} 个提交',
       'strip.openDetail': '查看详情',
       'detail.openBoard': '打开完整看板',
@@ -251,6 +310,8 @@ window.__ModuleLoader__.load({
   --ga-warn-wash: color-mix(in srgb, var(--ga-warn) 14%, transparent);
   --ga-err: var(--dsw-alias-state-error-primary, #dc2626);
   --ga-err-ink: color-mix(in srgb, var(--ga-err) 72%, var(--ga-text));
+  --ga-ok: var(--dsw-alias-state-success-primary, #16a34a);
+  --ga-ok-ink: color-mix(in srgb, var(--ga-ok) 74%, var(--ga-text));
 
   --ga-fs-meta: 11px;
   --ga-fs-secondary: 12px;
@@ -280,7 +341,7 @@ window.__ModuleLoader__.load({
 .ga-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .ga-head-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .ga-title { margin: 0; font-size: var(--ga-fs-page); font-weight: 500; line-height: 28px; letter-spacing: -0.01em; }
-.ga-sub { margin: 0; max-width: 62ch; font-size: var(--ga-fs-secondary); color: var(--ga-text-2); }
+.ga-sub { margin: 0; max-width: 46ch; font-size: var(--ga-fs-secondary); color: var(--ga-text-2); }
 .ga-head-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ga-updated { font-size: var(--ga-fs-meta); color: var(--ga-text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
@@ -374,6 +435,11 @@ window.__ModuleLoader__.load({
 .ga-chip-warn { color: var(--ga-warn-ink); background: var(--ga-warn-wash); }
 
 .ga-repo { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ga-repo-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ga-repo-group + .ga-repo-group { padding-top: 12px; border-top: 1px solid var(--ga-border); }
+.ga-repo-title { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ga-repo-name { font-family: var(--ga-mono); font-size: var(--ga-fs-secondary); font-weight: 600; }
+.ga-repo-path { font-family: var(--ga-mono); font-size: var(--ga-fs-meta); color: var(--ga-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ga-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .ga-detail { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 2px; }
 .ga-repo + .ga-repo { padding-top: 12px; border-top: 1px solid var(--ga-border); }
@@ -398,6 +464,12 @@ window.__ModuleLoader__.load({
 /* ---- 提交与文件列表 ---- */
 .ga-commits { display: flex; flex-direction: column; gap: 1px; }
 .ga-commit { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 3px 0; }
+.ga-commit-click {
+  width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left;
+  cursor: pointer; border-radius: 6px; margin: 0 -6px; padding-inline: 6px;
+}
+.ga-commit-click:hover { background: var(--ga-inset); }
+.ga-commit-click:focus-visible { outline: 2px solid var(--ga-accent); outline-offset: 1px; }
 .ga-commit-time { font-size: var(--ga-fs-meta); color: var(--ga-text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ga-commit-subject { font-size: var(--ga-fs-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ga-link-btn {
@@ -408,7 +480,16 @@ window.__ModuleLoader__.load({
 .ga-link-btn:disabled { opacity: 0.5; cursor: default; }
 
 .ga-files { display: flex; flex-direction: column; gap: 2px; }
-.ga-file { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 6px; font-size: var(--ga-fs-meta); }
+.ga-file { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 6px; font-size: var(--ga-fs-meta); align-items: baseline; }
+.ga-file-session {
+  font-size: var(--ga-fs-meta); color: var(--ga-text-3); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; max-width: 160px;
+}
+.ga-file-session-click {
+  padding: 0 4px; margin: -1px 0; border: 0; border-radius: 5px; background: none;
+  font: inherit; font-size: var(--ga-fs-meta); color: var(--ga-accent-ink); cursor: pointer;
+}
+.ga-file-session-click:hover { background: var(--ga-inset); text-decoration: underline; }
 .ga-file-code { font-family: var(--ga-mono); color: var(--ga-text-2); text-align: center; }
 .ga-file-path { font-family: var(--ga-mono); color: var(--ga-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ga-subhead { font-size: var(--ga-fs-meta); font-weight: 500; color: var(--ga-text-2); }
@@ -422,10 +503,66 @@ window.__ModuleLoader__.load({
   font-size: var(--ga-fs-meta); font-weight: 500; color: var(--ga-text-2);
 }
 .ga-tl-row { display: grid; grid-template-columns: 40px 124px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 3px 0; }
+.ga-tl-click {
+  width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left;
+  cursor: pointer; border-radius: 6px; padding-inline: 6px; margin-inline: -6px;
+}
+.ga-tl-click:hover { background: var(--ga-inset); }
+.ga-tl-click:focus-visible { outline: 2px solid var(--ga-accent); outline-offset: 1px; }
 .ga-tl-time { font-family: var(--ga-mono); font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
 .ga-tl-project { font-size: var(--ga-fs-meta); font-weight: 500; color: var(--ga-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ga-tl-subject { font-size: var(--ga-fs-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ga-tl-meta { font-family: var(--ga-mono); font-size: var(--ga-fs-meta); color: var(--ga-text-3); white-space: nowrap; }
+
+/* ---- 自上次查看以来 ---- */
+.ga-since {
+  display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--ga-accent) 30%, transparent);
+  border-radius: var(--ga-radius); background: var(--ga-accent-wash);
+}
+.ga-since-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.ga-since-title { font-size: var(--ga-fs-body); font-weight: 600; color: var(--ga-accent-ink); }
+.ga-since-meta { font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
+.ga-since-item { font-size: var(--ga-fs-meta); color: var(--ga-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ga-since-item .ga-sha { margin-right: 6px; color: var(--ga-text-3); }
+.ga-since-dismiss {
+  flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ga-text-2); cursor: pointer; font-size: 13px; line-height: 1;
+}
+.ga-since-dismiss:hover { background: var(--ga-inset); color: var(--ga-text); }
+
+/* ---- 陈旧信号 ---- */
+.ga-chip-stale { color: var(--ga-warn-ink); background: var(--ga-warn-wash); }
+
+/* ---- 提交 diff ---- */
+.ga-diff { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ga-diff-head { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ga-diff-subject { font-size: var(--ga-fs-body); font-weight: 500; overflow-wrap: anywhere; }
+.ga-diff-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
+.ga-diff-stat { font-family: var(--ga-mono); font-size: var(--ga-fs-meta); white-space: nowrap; }
+.ga-diff-add { color: var(--ga-ok-ink); }
+.ga-diff-del { color: var(--ga-err-ink); }
+.ga-diff-file { border: 1px solid var(--ga-card-stroke); border-radius: var(--ga-radius-sm); overflow: hidden; background: var(--ga-card-fill); }
+.ga-diff-filehead {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px;
+  border: 0; background: var(--ga-inset); cursor: pointer; text-align: left; font: inherit;
+  font-size: var(--ga-fs-meta); color: var(--ga-text);
+}
+.ga-diff-filehead:hover { background: color-mix(in srgb, var(--ga-text) 8%, var(--ga-inset)); }
+.ga-diff-path { font-family: var(--ga-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
+.ga-diff-body { overflow-x: auto; border-top: 1px solid var(--ga-border); }
+.ga-diff-line {
+  display: flex; gap: 8px; padding: 0 10px; font-family: var(--ga-mono);
+  font-size: var(--ga-fs-meta); line-height: 1.6; white-space: pre; min-width: max-content;
+}
+.ga-diff-line[data-kind="add"] { background: color-mix(in srgb, var(--ga-ok) 10%, transparent); }
+.ga-diff-line[data-kind="del"] { background: color-mix(in srgb, var(--ga-err) 10%, transparent); }
+.ga-diff-line[data-kind="hunk"] { background: var(--ga-inset); color: var(--ga-text-2); }
+.ga-diff-line[data-kind="meta"] { color: var(--ga-text-3); font-style: italic; }
+.ga-diff-mark { flex: none; width: 10px; color: var(--ga-text-3); user-select: none; }
+.ga-diff-line[data-kind="add"] .ga-diff-mark { color: var(--ga-ok-ink); }
+.ga-diff-line[data-kind="del"] .ga-diff-mark { color: var(--ga-err-ink); }
+.ga-diff-code { flex: 1 1 auto; }
 
 /* ---- 状态块 ---- */
 .ga-banner {
@@ -601,6 +738,52 @@ window.__ModuleLoader__.load({
       return payload
     }
 
+    /** 一条提交的 diff（右侧栏详情用）。 */
+    async function fetchDiff(repo, sha, signal) {
+      const query = `?repo=${encodeURIComponent(repo)}&sha=${encodeURIComponent(sha)}`
+      const response = await fetch(`${API_BASE}/commit${query}`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+        signal,
+      })
+      if (response.status === 401 || response.status === 403) throw new Error('unauthorized')
+      const payload = await response.json().catch(() => null)
+      if (response.ok !== true || payload?.ok === false) {
+        throw new Error(payload?.error?.message ?? `HTTP ${response.status}`)
+      }
+      return payload
+    }
+
+    /** 周报 / 晨报的 Markdown 文本。 */
+    async function fetchDigest(days, language, signal) {
+      const query = `?days=${encodeURIComponent(String(days))}&lang=${encodeURIComponent(language)}`
+      const response = await fetch(`${API_BASE}/digest${query}`, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'text/markdown' },
+        signal,
+      })
+      if (response.ok !== true) throw new Error(`HTTP ${response.status}`)
+      return response.text()
+    }
+
+    /** 告诉 Host「看板已经看过了」，下次打开才算新的增量。 */
+    async function markSeen() {
+      try {
+        await fetch(`${API_BASE}/seen`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { accept: 'application/json' },
+        })
+      } catch {
+        // 记录「看过」失败不影响看板本身。
+      }
+    }
+
     /** 单个工作区的 Git 状态（会话内状态条用），只扫一个仓库组，比整块看板便宜。 */
     async function fetchProject(workspaceId, days, signal) {
       const query = `?days=${encodeURIComponent(String(days))}&workspace=${encodeURIComponent(workspaceId)}`
@@ -731,27 +914,65 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function CommitLines({ commits, nowMs, limit }) {
+    /**
+     * 提交行。给了 `onOpenCommit` 就整行可点，直接在右侧栏打开这条提交的 diff。
+     */
+    function CommitLines({ commits, nowMs, limit, onOpenCommit }) {
       const visible = commits.slice(0, limit)
       if (visible.length === 0) return null
-      return h('div', { className: 'ga-commits' }, visible.map(commit => h('div', {
-        key: commit.sha,
-        className: 'ga-commit',
-        title: `${commit.short} · ${commit.author} · ${commit.subject}`,
-      },
-      h('span', { className: 'ga-commit-time' }, relativeTime(commit.at, nowMs)),
-      h('span', { className: 'ga-commit-subject' }, commit.subject),
-      )))
+      return h('div', { className: 'ga-commits' }, visible.map(commit => {
+        const body = [
+          h('span', { key: 'time', className: 'ga-commit-time' }, relativeTime(commit.at, nowMs)),
+          h('span', { key: 'subject', className: 'ga-commit-subject' }, commit.subject),
+        ]
+        const title = `${commit.short} · ${commit.author} · ${commit.subject}`
+        if (typeof onOpenCommit !== 'function') {
+          return h('div', { key: commit.sha, className: 'ga-commit', title }, body)
+        }
+        return h('button', {
+          key: commit.sha,
+          type: 'button',
+          className: 'ga-commit ga-commit-click',
+          title: `${title} — ${translate('diff.hint')}`,
+          onClick: () => onOpenCommit(commit),
+        }, body)
+      }))
     }
 
-    function DirtyFiles({ dirty }) {
+    /**
+     * 改动文件列表。`onOpenSession` 存在时，「来自某个会话」的标记可以点开那个会话。
+     */
+    function DirtyFiles({ dirty, onOpenSession }) {
       if (!Array.isArray(dirty.files) || dirty.files.length === 0) return null
       return h('div', { className: 'ga-files' },
         h('div', { className: 'ga-subhead' }, translate('card.files')),
-        dirty.files.map(file => h('div', { key: `${file.code}:${file.path}`, className: 'ga-file' },
-          h('span', { className: 'ga-file-code' }, file.code === '' ? '·' : file.code),
-          h('span', { className: 'ga-file-path', title: file.path }, file.path),
-        )),
+        dirty.files.map(file => {
+          const session = file.session ?? null
+          const label = session === null
+            ? null
+            : session.title !== undefined && session.title !== ''
+              ? session.title
+              : session.id.slice(-6)
+          const badge = session === null
+            ? null
+            : typeof onOpenSession === 'function'
+              ? h('button', {
+                key: 'session',
+                type: 'button',
+                className: 'ga-file-session ga-file-session-click',
+                title: translate('file.sessionHint'),
+                onClick: () => onOpenSession(session.id),
+              }, translate('file.session', { name: label }))
+              : h('span', {
+                key: 'session',
+                className: 'ga-file-session',
+              }, translate('file.session', { name: label }))
+          return h('div', { key: `${file.code}:${file.path}`, className: 'ga-file' },
+            h('span', { className: 'ga-file-code' }, file.code === '' ? '·' : file.code),
+            h('span', { className: 'ga-file-path', title: file.path }, file.path),
+            badge,
+          )
+        }),
       )
     }
 
@@ -783,7 +1004,7 @@ window.__ModuleLoader__.load({
       return chips
     }
 
-    function RepoBlock({ repo, days, nowMs, showChips, defaultExpanded }) {
+    function RepoBlock({ repo, days, nowMs, showChips, defaultExpanded, onOpenCommit, onOpenSession }) {
       const [showCommits, setShowCommits] = useState(defaultExpanded === true)
       const [showFiles, setShowFiles] = useState(defaultExpanded === true)
       const commits = Array.isArray(repo.commits) ? repo.commits : []
@@ -813,7 +1034,15 @@ window.__ModuleLoader__.load({
 
       const detail = []
       if (commits.length > 0 && showCommits) {
-        detail.push(h(CommitLines, { key: 'commits', commits, nowMs, limit: commits.length }))
+        detail.push(h(CommitLines, {
+          key: 'commits',
+          commits,
+          nowMs,
+          limit: commits.length,
+          onOpenCommit: typeof onOpenCommit === 'function'
+            ? commit => onOpenCommit(repo, commit)
+            : undefined,
+        }))
         detail.push(h('button', {
           key: 'commits-less',
           type: 'button',
@@ -827,7 +1056,7 @@ window.__ModuleLoader__.load({
           translate('card.truncated', { shown: commits.length, total: repo.commitsInRange })))
       }
       if (hasFiles && showFiles) {
-        detail.push(h(DirtyFiles, { key: 'files', dirty: repo.dirty }))
+        detail.push(h(DirtyFiles, { key: 'files', dirty: repo.dirty, onOpenSession }))
         detail.push(h('button', {
           key: 'files-less',
           type: 'button',
@@ -846,6 +1075,10 @@ window.__ModuleLoader__.load({
               h(Chip, null, translate('card.commits', { count: repo.commitsInRange, days })),
             ),
           ),
+
+        (repo.stale?.signals?.length ?? 0) > 0
+          ? h('div', { className: 'ga-actions' }, h(StaleChips, { repo }))
+          : null,
 
         repo.error === null ? null : h('div', { className: 'ga-banner' },
           h('div', { className: 'ga-banner-text' },
@@ -883,7 +1116,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ProjectCard({ project, days, nowMs, onHide, busy }) {
+    function ProjectCard({ project, days, nowMs, onHide, busy, onOpenCommit, onOpenSession }) {
       const repos = Array.isArray(project.repos) ? project.repos : []
       const isRepo = repos.length > 0
       const singleRepo = repos.length === 1
@@ -916,13 +1149,25 @@ window.__ModuleLoader__.load({
           project.path === '' ? null : h('div', { className: 'ga-path', title: project.path }, project.path),
         ),
         isRepo
-          ? repos.map((repo, index) => h(RepoBlock, {
-            key: repo.root ?? index,
-            repo,
-            days,
-            nowMs,
-            showChips: !singleRepo,
-          }))
+          ? repos.map((repo, index) => h('div', { key: repo.root ?? index, className: 'ga-repo-group' },
+            // 多仓库项目：每个仓库先给一行「名字 + 相对路径」，否则几块数据连成一片分不清。
+            singleRepo
+              ? null
+              : h('div', { className: 'ga-repo-title' },
+                h('span', { className: 'ga-repo-name', title: repo.root }, repo.name),
+                h('span', { className: 'ga-repo-path', title: repo.root },
+                  repo.root.startsWith(project.path)
+                    ? repo.root.slice(project.path.length).replace(/^\/+/, '') || '.'
+                    : repo.root),
+              ),
+            h(RepoBlock, {
+              repo,
+              days,
+              nowMs,
+              showChips: !singleRepo,
+              onOpenCommit,
+              onOpenSession,
+            })))
           : h('div', { className: 'ga-last' },
             h('div', { className: 'ga-last-meta' }, translate('card.noRepoHint')),
             project.parentRepo === null || project.parentRepo === undefined
@@ -933,7 +1178,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Timeline({ projects, nowMs }) {
+    function Timeline({ projects, nowMs, onOpenCommit }) {
       const groups = useMemo(() => {
         const collected = []
         for (const project of projects) {
@@ -941,6 +1186,7 @@ window.__ModuleLoader__.load({
             for (const commit of repo.commits ?? []) {
               collected.push({
                 key: `${repo.root}:${commit.sha}`,
+                repo: repo.root,
                 project: project.title,
                 at: commit.at,
                 time: Date.parse(commit.at),
@@ -970,17 +1216,31 @@ window.__ModuleLoader__.load({
         className: 'ga-day',
       },
       h('h3', { className: 'ga-day-head' }, group.label),
-      h('div', { role: 'list' }, group.rows.map(row => h('div', {
-        key: row.key,
-        className: 'ga-tl-row',
-        role: 'listitem',
-        title: `${row.short} · ${row.author}`,
-      },
-      h('span', { className: 'ga-tl-time' }, clockTime(row.at)),
-      h('span', { className: 'ga-tl-project' }, row.project),
-      h('span', { className: 'ga-tl-subject' }, row.subject),
-      h('span', { className: 'ga-tl-meta' }, row.author),
-      ))),
+      h('div', { role: 'list' }, group.rows.map(row => {
+        const cells = [
+          h('span', { key: 'time', className: 'ga-tl-time' }, clockTime(row.at)),
+          h('span', { key: 'project', className: 'ga-tl-project' }, row.project),
+          h('span', { key: 'subject', className: 'ga-tl-subject' }, row.subject),
+          h('span', { key: 'author', className: 'ga-tl-meta' }, row.author),
+        ]
+        const title = `${row.short} · ${row.author} · ${row.subject}`
+        if (typeof onOpenCommit !== 'function') {
+          return h('div', { key: row.key, className: 'ga-tl-row', role: 'listitem', title }, cells)
+        }
+        return h('button', {
+          key: row.key,
+          type: 'button',
+          className: 'ga-tl-row ga-tl-click',
+          role: 'listitem',
+          title: `${title} — ${translate('diff.hint')}`,
+          onClick: () => onOpenCommit({
+            repo: row.repo,
+            sha: row.key.slice(row.repo.length + 1),
+            short: row.short,
+            subject: row.subject,
+          }),
+        }, cells)
+      })),
       )))
     }
 
@@ -1140,7 +1400,7 @@ window.__ModuleLoader__.load({
     }
 
     /** 右侧栏里的项目详情：当前项目的分支、改动文件、每日分布与提交历史。 */
-    function ProjectDetailTab({ useTabInfo, sessionId, useWorkspaces, openBoard }) {
+    function ProjectDetailTab({ useTabInfo, sessionId, useWorkspaces, openBoard, openSession }) {
       useLocaleRevision()
       const readTabInfo = typeof useTabInfo === 'function' ? useTabInfo : () => undefined
       const info = readTabInfo()
@@ -1202,6 +1462,7 @@ window.__ModuleLoader__.load({
               nowMs,
               showChips: true,
               defaultExpanded: true,
+              onOpenSession: openSession,
             })))),
         h('div', { key: 'foot', className: 'ga-foot' },
           h('span', null, translate('foot.note'))),
@@ -1216,11 +1477,185 @@ window.__ModuleLoader__.load({
       return h('span', null, typeof label === 'string' && label !== '' ? label : translate('panel.title'))
     }
 
+    /** 信号种类 → 文案键。放在组件外，避免每次渲染重建。 */
+    const STALE_LABEL_KEYS = {
+      'no-commit': 'stale.noCommit',
+      unpushed: 'stale.unpushed',
+      dirty: 'stale.dirty',
+      'no-upstream': 'stale.noUpstream',
+    }
+
+    /** 陈旧信号：长期没提交 / 改动放太久 / 提交了没推 / 没有上游。 */
+    function StaleChips({ repo }) {
+      const signals = repo?.stale?.signals ?? []
+      if (signals.length === 0) return null
+      return signals.map(signal => h(Chip, {
+        key: signal.kind,
+        className: 'ga-chip-stale',
+        title: translate('stale.summary', { n: signals.length }),
+      }, translate(STALE_LABEL_KEYS[signal.kind] ?? 'stale.summary', signal)))
+    }
+
+    /** 「自上次查看以来」的增量横幅。 */
+    function SinceBanner({ since, onDismiss, onOpenCommit }) {
+      if (since === null || since === undefined || since.commits <= 0) return null
+      const ageLabel = since.ageHours < 1
+        ? translate('since.minutesAgo', { n: Math.max(1, Math.round(since.ageHours * 60)) })
+        : since.ageHours < 24
+          ? translate('since.hoursAgo', { n: since.ageHours })
+          : translate('since.daysAgo', { n: Math.round(since.ageHours / 24) })
+      const titleKey = since.commits === 1 ? 'since.titleOne' : 'since.title'
+      const items = Array.isArray(since.items) ? since.items.slice(0, 3) : []
+      return h('div', { className: 'ga-since' },
+        h('div', { className: 'ga-since-body' },
+          h('span', { className: 'ga-since-title' },
+            translate(titleKey, { commits: since.commits, when: ageLabel })),
+          h('span', { className: 'ga-since-meta' },
+            translate('since.projects', { n: since.projects })),
+          items.map(item => h('div', { key: item.id, className: 'ga-since-item' },
+            h('span', null, `${item.title} · ${item.commits}`),
+            item.latest[0] === undefined
+              ? null
+              : h('span', null,
+                ` — ${item.latest[0].subject}`),
+          )),
+        ),
+        h('button', {
+          type: 'button',
+          className: 'ga-since-dismiss',
+          title: translate('since.dismiss'),
+          'aria-label': translate('since.dismiss'),
+          onClick: onDismiss,
+        }, '✕'),
+      )
+    }
+
+    /** diff 里的一行：加号/减号用符号标出来，屏幕阅读器也能分辨。 */
+    function DiffLine({ line }) {
+      const mark = line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : line.kind === 'hunk' ? '@' : ' '
+      return h('div', { className: 'ga-diff-line', 'data-kind': line.kind },
+        h('span', { className: 'ga-diff-mark', 'aria-hidden': 'true' }, mark),
+        h('span', { className: 'ga-diff-code' }, line.text),
+      )
+    }
+
+    /** 一个文件的 diff 折叠块；第一个文件默认展开。 */
+    function DiffFile({ file, defaultOpen }) {
+      const [open, setOpen] = useState(defaultOpen === true)
+      const stat = file.binary
+        ? translate('diff.binary')
+        : `+${file.added} −${file.deleted}`
+      return h('div', { className: 'ga-diff-file' },
+        h('button', {
+          type: 'button',
+          className: 'ga-diff-filehead',
+          'aria-expanded': open,
+          onClick: () => setOpen(value => !value),
+        },
+        h('span', { className: 'ga-diff-path', title: file.path }, file.path),
+        h('span', { className: 'ga-diff-stat' }, stat),
+        ),
+        open && !file.binary && file.lines.length > 0
+          ? h('div', { className: 'ga-diff-body' }, file.lines.map((line, index) => h(DiffLine, {
+            key: index,
+            line,
+          })))
+          : null,
+      )
+    }
+
+    /** 右侧栏的提交详情：元信息 + 文件列表 + diff 正文。 */
+    function DiffTab({ useTabInfo, openBoard }) {
+      useLocaleRevision()
+      const readTabInfo = typeof useTabInfo === 'function' ? useTabInfo : () => undefined
+      const info = readTabInfo()
+      const params = info?.tab?.navigation?.params ?? {}
+      const repo = typeof params.repo === 'string' ? params.repo : null
+      const sha = typeof params.sha === 'string' ? params.sha : null
+      const [data, setData] = useState(null)
+      const [error, setError] = useState(null)
+
+      useEffect(() => {
+        if (repo === null || sha === null) return undefined
+        const controller = new AbortController()
+        setData(null)
+        setError(null)
+        fetchDiff(repo, sha, controller.signal)
+          .then(payload => {
+            if (!controller.signal.aborted) setData(payload)
+          })
+          .catch(caught => {
+            if (controller.signal.aborted) return
+            if (caught && caught.name === 'AbortError') return
+            setError(caught instanceof Error ? caught.message : String(caught))
+          })
+        return () => controller.abort()
+      }, [repo, sha])
+
+      const shell = children => h('div', { className: 'ga-page ga-page-inpanel' },
+        h('div', { className: 'ga-shell' }, children))
+
+      if (error !== null) {
+        return shell(h('div', { className: 'ga-empty' },
+          h('span', { className: 'ga-empty-title' }, translate('diff.failed')),
+          h('span', { className: 'ga-empty-body' }, error),
+          h('button', { type: 'button', className: 'ga-btn', onClick: openBoard },
+            translate('diff.openInBoard')),
+        ))
+      }
+      if (data === null) {
+        return shell(h('div', { className: 'ga-empty' },
+          h('span', { className: 'ga-empty-body' }, translate('diff.loading'))))
+      }
+
+      const commit = data.commit
+      return shell([
+        h('div', { key: 'head', className: 'ga-diff-head' },
+          h('h1', { className: 'ga-diff-subject' }, commit.subject),
+          h('div', { className: 'ga-diff-meta' },
+            h('span', null, commit.author),
+            h('span', { className: 'ga-dot' }),
+            h('span', { className: 'ga-sha' }, commit.short),
+            h('span', { className: 'ga-dot' }),
+            h('span', null, relativeTime(commit.at, Date.now())),
+            h('span', { className: 'ga-dot' }),
+            h('span', null, translate('diff.files', { n: data.filesChanged })),
+            h('span', { className: 'ga-diff-stat ga-diff-add' }, `+${data.insertions}`),
+            h('span', { className: 'ga-diff-stat ga-diff-del' }, `−${data.deletions}`),
+          ),
+        ),
+        data.isMerge
+          ? h('div', { key: 'merge', className: 'ga-note' }, translate('diff.merge'))
+          : null,
+        (data.files?.length ?? 0) === 0 && data.isMerge !== true
+          ? h('div', { key: 'nopatch', className: 'ga-note' }, translate('diff.noPatch'))
+          : null,
+        h('div', { key: 'files', className: 'ga-diff' }, (data.files ?? []).map((file, index) => h(DiffFile, {
+          key: `${file.path}:${index}`,
+          file,
+          defaultOpen: index === 0,
+        }))),
+        data.truncated
+          ? h('div', { key: 'truncated', className: 'ga-note' },
+            translate('diff.truncated', { n: data.files.reduce((sum, file) => sum + file.lines.length, 0) }))
+          : null,
+      ])
+    }
+
+    /** diff 标签上的文字：提交标题（过长由标签自己截断）。 */
+    function DiffTabTitle({ useTabInfo }) {
+      const readTabInfo = typeof useTabInfo === 'function' ? useTabInfo : () => undefined
+      const info = readTabInfo()
+      const params = info?.tab?.navigation?.params ?? {}
+      const short = typeof params.short === 'string' ? params.short : ''
+      return h('span', null, short === '' ? translate('diff.title') : short)
+    }
+
     // ---------------------------------------------------------------- 页面
 
     const RANGES = [7, 14, 30]
 
-    function BoardPage() {
+    function BoardPage({ openDiff, openSession }) {
       useLocaleRevision()
       const [days, setDays] = useState(14)
       const [payload, setPayload] = useState(null)
@@ -1232,6 +1667,12 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [nowMs, setNowMs] = useState(() => Date.now())
       const [tick, setTick] = useState(0)
+      // 增量横幅只在「本次打开」的第一次加载时确定，后续轮询/切窗口不覆盖它，
+      // 否则用户还没看完数字就归零了。
+      const [since, setSince] = useState(null)
+      const [sinceDismissed, setSinceDismissed] = useState(false)
+      const [digestState, setDigestState] = useState('idle')
+      const sinceRef = useRef(undefined)
       const payloadRef = useRef(null)
       const forceRef = useRef(false)
       const manualRef = useRef(false)
@@ -1253,6 +1694,21 @@ window.__ModuleLoader__.load({
         } finally {
           setBusy(false)
         }
+      }
+
+      /** 生成当前窗口的 Markdown 摘要并复制到剪贴板。 */
+      const copyDigest = async () => {
+        if (digestState === 'busy') return
+        setDigestState('busy')
+        try {
+          const language = isChineseBrowser() ? 'zh' : 'en'
+          const markdown = await fetchDigest(days, language)
+          await navigator.clipboard.writeText(markdown)
+          setDigestState('copied')
+        } catch {
+          setDigestState('failed')
+        }
+        setTimeout(() => setDigestState('idle'), 2500)
       }
 
       const requestRefresh = useCallback(force => {
@@ -1279,6 +1735,12 @@ window.__ModuleLoader__.load({
             setUpdatedAt(Date.now())
             setNowMs(Date.now())
             setPhase('idle')
+            // 第一次拿到数据时锁定增量并标记已读；后续轮询不会重置它。
+            if (sinceRef.current === undefined) {
+              sinceRef.current = data.since ?? null
+              setSince(data.since ?? null)
+              void markSeen()
+            }
           })
           .catch(caught => {
             if (controller.signal.aborted) return
@@ -1330,6 +1792,18 @@ window.__ModuleLoader__.load({
               onClick: () => setDays(value),
             }, translate(`panel.range.${value}`))),
           ),
+          h('button', {
+            type: 'button',
+            className: 'ga-btn',
+            disabled: phase === 'loading' || payload === null,
+            onClick: () => { void copyDigest() },
+          }, digestState === 'busy'
+            ? translate('digest.copying')
+            : digestState === 'copied'
+              ? translate('digest.copied')
+              : digestState === 'failed'
+                ? translate('digest.failed')
+                : translate('digest.copy')),
           h('button', {
             type: 'button',
             className: 'ga-btn ga-btn-icon',
@@ -1415,6 +1889,14 @@ window.__ModuleLoader__.load({
         )
       } else {
         body = [
+          // ② 自上次查看以来：只在这一次打开时展示，关掉就不再出现。
+          since !== null && sinceDismissed !== true
+            ? h(SinceBanner, {
+              key: 'since',
+              since,
+              onDismiss: () => setSinceDismissed(true),
+            })
+            : null,
           h('section', { key: 'projects', className: 'ga-section' },
             h('div', { className: 'ga-section-head' },
               h('h2', { className: 'ga-section-title' }, translate('section.projects')),
@@ -1445,6 +1927,15 @@ window.__ModuleLoader__.load({
                 nowMs,
                 busy,
                 onHide: id => { void applyHidden('hide', id) },
+                onOpenSession: typeof openSession === 'function' ? openSession : undefined,
+                onOpenCommit: typeof openDiff === 'function'
+                  ? (repo, commit) => openDiff({
+                    repo: repo.root,
+                    sha: commit.sha,
+                    short: commit.short,
+                    subject: commit.subject,
+                  })
+                  : undefined,
               })))
               : h('div', { className: 'ga-empty' },
                 h('span', { className: 'ga-empty-title' }, translate('hidden.allHidden')),
@@ -1458,7 +1949,11 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'ga-section-count' },
                   translate('section.activityCount', { n: activityTotal })),
               ),
-              h(Timeline, { projects, nowMs }),
+              h(Timeline, {
+                projects,
+                nowMs,
+                onOpenCommit: typeof openDiff === 'function' ? openDiff : undefined,
+              }),
             )
             : null,
         ]
@@ -1549,6 +2044,7 @@ window.__ModuleLoader__.load({
           name: 'main',
           key: PANEL_ID,
           locale: LOCALE_NS,
+          inject: () => ({ openDiff, openSession }),
         }, BoardPage)), 'git-activity: board page')
 
         // 从会话里的状态条跳到整块看板：主栏切成看板，右侧详情栏让出宽度。
@@ -1572,6 +2068,36 @@ window.__ModuleLoader__.load({
           }
         }
 
+        // 跳到改动某个文件的会话（未提交文件上的「来自 …」标记）。
+        const openSession = sessionId => {
+          const service = ctx.get('uiWorkspace')
+          if (service === null || service === undefined || typeof service.openSession !== 'function') return
+          try {
+            service.openSession(sessionId)
+          } catch {
+            // 会话可能已被归档或删除，静默失败即可。
+          }
+        }
+
+        // 在右侧栏打开一条提交的 diff（独立的 tab 类型，不会顶掉项目详情）。
+        const openDiff = target => {
+          const service = ctx.get('sidebarRight')
+          if (service === null || service === undefined || typeof service.openTab !== 'function') return
+          if (target === null || target === undefined) return
+          try {
+            service.openTab(TAB_KIND_DIFF, {
+              params: {
+                repo: String(target.repo ?? ''),
+                sha: String(target.sha ?? ''),
+                short: String(target.short ?? ''),
+                subject: String(target.subject ?? ''),
+              },
+            })
+          } catch {
+            // 同上：diff 是增强，失败就安静跳过。
+          }
+        }
+
         // 右侧栏 tab 类型：静态定义 + 正文，两者共用 TAB_ID。
         ctx.effect(() => {
           const disposeInject = ctx.inject(['sidebarRightTabs'], scoped => {
@@ -1591,12 +2117,28 @@ window.__ModuleLoader__.load({
                 name: 'sidebar.right.pane.tab',
                 key: TAB_ID,
                 locale: LOCALE_NS,
-                inject: () => ({ openBoard }),
+                inject: () => ({ openBoard, openSession }),
               }, ProjectDetailTab)))
               keep(scoped.slots.inject('sidebar.right.pane.tab.title', () => scoped.slots.register({
                 name: 'sidebar.right.pane.tab.title',
                 key: TAB_ID,
               }, ProjectTabTitle)))
+
+              keep(tabs.register({
+                id: TAB_ID_DIFF,
+                kind: TAB_KIND_DIFF,
+                title: () => translate('diff.title'),
+              }))
+              keep(scoped.slots.inject('sidebar.right.pane.tab', () => scoped.slots.register({
+                name: 'sidebar.right.pane.tab',
+                key: TAB_ID_DIFF,
+                locale: LOCALE_NS,
+                inject: () => ({ openBoard }),
+              }, DiffTab)))
+              keep(scoped.slots.inject('sidebar.right.pane.tab.title', () => scoped.slots.register({
+                name: 'sidebar.right.pane.tab.title',
+                key: TAB_ID_DIFF,
+              }, DiffTabTitle)))
             } catch {
               for (const dispose of disposers) dispose()
               return

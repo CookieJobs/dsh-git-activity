@@ -1,7 +1,7 @@
 {
   "name": "dsh-git-activity",
-  "version": "0.1.1",
-  "description": "Project activity board for DeepSeek Harness: recent commits, uncommitted changes and DSH session activity for every workspace project.",
+  "version": "0.2.0",
+  "description": "Project activity board for DeepSeek Harness: commits, diffs, uncommitted work, stale warnings and session attribution for every workspace project.",
   "license": "MIT",
   "author": "CookieJobs",
   "repository": {
