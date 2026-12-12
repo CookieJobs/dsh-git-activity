@@ -27,7 +27,7 @@ compact status line inside every Session so you never have to leave the conversa
 | --- | --- |
 | **Sidebar → board icon** | The full board: overview strip, one row per workspace project (branch, ahead/behind, uncommitted count, daily commit histogram, last commit, stale-work warnings), and a merged commit timeline. Switch 7 / 14 / 30-day windows. |
 | **"Since your last visit"** | On the first load of each visit, a banner counts what changed since you last opened the board, per project. Dismiss it and it stays gone until the next visit. |
-| **Click any commit** | Opens that commit in the right sidebar: author, line stats, per-file hunks with add/remove colouring. Works from the timeline and from a card's commit list. |
+| **Click any commit** | Opens that commit in place: author, line stats, per-file hunks with add/remove colouring, and a "back to the board" control. Works from the timeline and from a card's commit list. |
 | **Right sidebar detail** | A per-project tab: branch and upstream, changed files, daily histogram, full commit list. "Open full board" switches back. |
 | **Changed files → Session** | Every uncommitted file that a DSH Session touched is tagged with that Session; click the tag to jump to it. |
 | **Monorepos** | A workspace holding several repositories gets one labelled row per repository instead of a single merged view. |
@@ -47,7 +47,8 @@ beside the Projects heading restores them one by one or all at once.
 
 ## Requirements
 
-- DSH **0.2.2-rc.5** or newer (the Web / Desktop client — this is a UI plugin).
+- DSH **0.2.2-rc.2** or newer (the Web / Desktop client — this is a UI plugin). Plugin HTTP routes use
+  the WebServer `auth` policy and the admitted Peer passed to handlers, which that release introduced.
 - `git` on `PATH`.
 - No dependencies, no build step: the browser half is a plain `window.__ModuleLoader__` module and the
   Host half imports only Node built-ins.

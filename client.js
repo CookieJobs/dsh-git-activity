@@ -26,9 +26,6 @@ window.__ModuleLoader__.load({
     /** 右侧栏 tab 类型的 id 与 kind（页面类型，按 kind 打开）。 */
     const TAB_ID = 'dsh-git-activity'
     const TAB_KIND = 'git-activity'
-    /** 提交 diff 用独立的 tab 类型，避免和项目详情互相顶掉。 */
-    const TAB_ID_DIFF = 'dsh-git-activity-diff'
-    const TAB_KIND_DIFF = 'git-activity-diff'
     const API_BASE = '/git-activity/api'
     const LOCALE_NS = 'git-activity'
     const POLL_MS = 30_000
@@ -111,6 +108,7 @@ window.__ModuleLoader__.load({
       'diff.binary': 'Binary file',
       'diff.truncated': 'Diff truncated at {n} lines. Open the repository for the full change.',
       'diff.openInBoard': 'Back to the board',
+      'diff.back': 'Back to the board',
       'diff.hint': 'Click a commit to read its diff',
       'digest.copy': 'Copy note',
       'digest.copying': 'Preparing…',
@@ -215,6 +213,7 @@ window.__ModuleLoader__.load({
       'diff.binary': '二进制文件',
       'diff.truncated': 'diff 已截断到 {n} 行，完整改动请在仓库里查看。',
       'diff.openInBoard': '回到看板',
+      'diff.back': '回到看板',
       'diff.hint': '点一条提交即可看改动',
       'digest.copy': '复制周报',
       'digest.copying': '正在生成…',
@@ -1564,19 +1563,18 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** 右侧栏的提交详情：元信息 + 文件列表 + diff 正文。 */
-    function DiffTab({ useTabInfo, openBoard }) {
+    /**
+     * 一条提交的 diff 正文：元信息、文件列表、逐文件 hunk。
+     *
+     * 不套页面外壳——看板（页内下钻）和右侧栏（会话内）都用它。看板是 root 面板，
+     * 0.3.0 的 right sidebar 需要挂载中的会话界面，所以看板侧只能页内展示。
+     */
+    function DiffBody({ repo, sha, onBack }) {
       useLocaleRevision()
-      const readTabInfo = typeof useTabInfo === 'function' ? useTabInfo : () => undefined
-      const info = readTabInfo()
-      const params = info?.tab?.navigation?.params ?? {}
-      const repo = typeof params.repo === 'string' ? params.repo : null
-      const sha = typeof params.sha === 'string' ? params.sha : null
       const [data, setData] = useState(null)
       const [error, setError] = useState(null)
 
       useEffect(() => {
-        if (repo === null || sha === null) return undefined
         const controller = new AbortController()
         setData(null)
         setError(null)
@@ -1592,26 +1590,33 @@ window.__ModuleLoader__.load({
         return () => controller.abort()
       }, [repo, sha])
 
-      const shell = children => h('div', { className: 'ga-page ga-page-inpanel' },
-        h('div', { className: 'ga-shell' }, children))
+      const back = typeof onBack === 'function'
+        ? h('button', { type: 'button', className: 'ga-btn', onClick: onBack },
+          `← ${translate('diff.back')}`)
+        : null
 
       if (error !== null) {
-        return shell(h('div', { className: 'ga-empty' },
-          h('span', { className: 'ga-empty-title' }, translate('diff.failed')),
-          h('span', { className: 'ga-empty-body' }, error),
-          h('button', { type: 'button', className: 'ga-btn', onClick: openBoard },
-            translate('diff.openInBoard')),
-        ))
+        return [
+          h('div', { key: 'head', className: 'ga-actions' }, back),
+          h('div', { key: 'error', className: 'ga-empty' },
+            h('span', { className: 'ga-empty-title' }, translate('diff.failed')),
+            h('span', { className: 'ga-empty-body' }, error),
+          ),
+        ]
       }
       if (data === null) {
-        return shell(h('div', { className: 'ga-empty' },
-          h('span', { className: 'ga-empty-body' }, translate('diff.loading'))))
+        return [
+          h('div', { key: 'head', className: 'ga-actions' }, back),
+          h('div', { key: 'loading', className: 'ga-empty' },
+            h('span', { className: 'ga-empty-body' }, translate('diff.loading'))),
+        ]
       }
 
       const commit = data.commit
-      return shell([
-        h('div', { key: 'head', className: 'ga-diff-head' },
-          h('h1', { className: 'ga-diff-subject' }, commit.subject),
+      return [
+        h('div', { key: 'head', className: 'ga-actions' }, back),
+        h('div', { key: 'meta', className: 'ga-diff-head' },
+          h('h2', { className: 'ga-diff-subject' }, commit.subject),
           h('div', { className: 'ga-diff-meta' },
             h('span', null, commit.author),
             h('span', { className: 'ga-dot' }),
@@ -1639,23 +1644,23 @@ window.__ModuleLoader__.load({
           ? h('div', { key: 'truncated', className: 'ga-note' },
             translate('diff.truncated', { n: data.files.reduce((sum, file) => sum + file.lines.length, 0) }))
           : null,
-      ])
+      ]
     }
 
-    /** diff 标签上的文字：提交标题（过长由标签自己截断）。 */
-    function DiffTabTitle({ useTabInfo }) {
-      const readTabInfo = typeof useTabInfo === 'function' ? useTabInfo : () => undefined
-      const info = readTabInfo()
-      const params = info?.tab?.navigation?.params ?? {}
-      const short = typeof params.short === 'string' ? params.short : ''
-      return h('span', null, short === '' ? translate('diff.title') : short)
+    /** 看板里的提交下钻页：整页显示一条提交的 diff，返回按钮回到看板。 */
+    function DiffPage({ target, onBack }) {
+      return h('div', { className: 'ga-page' },
+        h('div', { className: 'ga-shell' },
+          h(DiffBody, { repo: target.repo, sha: target.sha, onBack }),
+        ),
+      )
     }
 
     // ---------------------------------------------------------------- 页面
 
     const RANGES = [7, 14, 30]
 
-    function BoardPage({ openDiff, openSession }) {
+    function BoardPage({ openSession }) {
       useLocaleRevision()
       const [days, setDays] = useState(14)
       const [payload, setPayload] = useState(null)
@@ -1669,6 +1674,8 @@ window.__ModuleLoader__.load({
       const [tick, setTick] = useState(0)
       // 增量横幅只在「本次打开」的第一次加载时确定，后续轮询/切窗口不覆盖它，
       // 否则用户还没看完数字就归零了。
+      // 点击提交后进入页内下钻（不依赖右侧栏：看板是 root 面板，没有挂载的会话界面）。
+      const [diffTarget, setDiffTarget] = useState(null)
       const [since, setSince] = useState(null)
       const [sinceDismissed, setSinceDismissed] = useState(false)
       const [digestState, setDigestState] = useState('idle')
@@ -1928,14 +1935,12 @@ window.__ModuleLoader__.load({
                 busy,
                 onHide: id => { void applyHidden('hide', id) },
                 onOpenSession: typeof openSession === 'function' ? openSession : undefined,
-                onOpenCommit: typeof openDiff === 'function'
-                  ? (repo, commit) => openDiff({
-                    repo: repo.root,
-                    sha: commit.sha,
-                    short: commit.short,
-                    subject: commit.subject,
-                  })
-                  : undefined,
+                onOpenCommit: (repo, commit) => setDiffTarget({
+                  repo: repo.root,
+                  sha: commit.sha,
+                  short: commit.short,
+                  subject: commit.subject,
+                }),
               })))
               : h('div', { className: 'ga-empty' },
                 h('span', { className: 'ga-empty-title' }, translate('hidden.allHidden')),
@@ -1952,7 +1957,7 @@ window.__ModuleLoader__.load({
               h(Timeline, {
                 projects,
                 nowMs,
-                onOpenCommit: typeof openDiff === 'function' ? openDiff : undefined,
+                onOpenCommit: setDiffTarget,
               }),
             )
             : null,
@@ -1966,6 +1971,11 @@ window.__ModuleLoader__.load({
         payload.cached === true ? h('span', { className: 'ga-dot' }) : null,
         payload.cached === true ? h('span', null, translate('foot.cached')) : null,
       )
+
+      // 下钻页：整页替换看板，返回时保留原有数据（不重新拉取）。
+      if (diffTarget !== null) {
+        return h(DiffPage, { target: diffTarget, onBack: () => setDiffTarget(null) })
+      }
 
       return h('div', { className: 'ga-page' },
         h('div', { className: 'ga-shell' },
@@ -2044,7 +2054,7 @@ window.__ModuleLoader__.load({
           name: 'main',
           key: PANEL_ID,
           locale: LOCALE_NS,
-          inject: () => ({ openDiff, openSession }),
+          inject: () => ({ openSession }),
         }, BoardPage)), 'git-activity: board page')
 
         // 从会话里的状态条跳到整块看板：主栏切成看板，右侧详情栏让出宽度。
@@ -2079,25 +2089,6 @@ window.__ModuleLoader__.load({
           }
         }
 
-        // 在右侧栏打开一条提交的 diff（独立的 tab 类型，不会顶掉项目详情）。
-        const openDiff = target => {
-          const service = ctx.get('sidebarRight')
-          if (service === null || service === undefined || typeof service.openTab !== 'function') return
-          if (target === null || target === undefined) return
-          try {
-            service.openTab(TAB_KIND_DIFF, {
-              params: {
-                repo: String(target.repo ?? ''),
-                sha: String(target.sha ?? ''),
-                short: String(target.short ?? ''),
-                subject: String(target.subject ?? ''),
-              },
-            })
-          } catch {
-            // 同上：diff 是增强，失败就安静跳过。
-          }
-        }
-
         // 右侧栏 tab 类型：静态定义 + 正文，两者共用 TAB_ID。
         ctx.effect(() => {
           const disposeInject = ctx.inject(['sidebarRightTabs'], scoped => {
@@ -2124,21 +2115,6 @@ window.__ModuleLoader__.load({
                 key: TAB_ID,
               }, ProjectTabTitle)))
 
-              keep(tabs.register({
-                id: TAB_ID_DIFF,
-                kind: TAB_KIND_DIFF,
-                title: () => translate('diff.title'),
-              }))
-              keep(scoped.slots.inject('sidebar.right.pane.tab', () => scoped.slots.register({
-                name: 'sidebar.right.pane.tab',
-                key: TAB_ID_DIFF,
-                locale: LOCALE_NS,
-                inject: () => ({ openBoard }),
-              }, DiffTab)))
-              keep(scoped.slots.inject('sidebar.right.pane.tab.title', () => scoped.slots.register({
-                name: 'sidebar.right.pane.tab.title',
-                key: TAB_ID_DIFF,
-              }, DiffTabTitle)))
             } catch {
               for (const dispose of disposers) dispose()
               return

@@ -1784,40 +1784,19 @@ function sendJson(res, status, body) {
   res.end(text)
 }
 
-/**
- * 用 GUI 自己的连接闸门准入请求，失败即拒绝（fail-closed）。
- * @returns {null | { status: number, code: string, message: string }}
- */
-function rejectUnauthorized(connection, req) {
-  if (connection === undefined || connection === null || typeof connection.admit !== 'function') {
-    return { status: 403, code: 'NO_CONNECTION', message: 'the web carrier has no connection gate' }
-  }
-  let admission
-  try {
-    admission = connection.admit({ headers: req.headers })
-  } catch {
-    return { status: 403, code: 'FORBIDDEN', message: 'the host trust fence rejected this request' }
-  }
-  if (admission !== null && typeof admission === 'object' && 'peer' in admission && admission.peer !== null) {
-    return null
-  }
-  const rejection = admission !== null && typeof admission === 'object' && 'rejection' in admission
-    ? admission.rejection
-    : 403
-  return {
-    status: rejection === 401 ? 401 : 403,
-    code: rejection === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN',
-    message: rejection === 401 ? 'not authenticated' : 'request rejected by the host trust fence',
-  }
-}
-
 /** 构造看板路由：整块看板、单个工作区、隐藏/恢复。 */
 function createRouteHandler(ctx, loadBoard, loadProject, options) {
-  return async function handleBoardRequest(req, res) {
+  /**
+   * @param {import('node:http').IncomingMessage} req
+   * @param {import('node:http').ServerResponse} res
+   * @param {object | undefined} peer 载体鉴权通过后传入的 Peer（`auth: 'required'`）。
+   */
+  return async function handleBoardRequest(req, res, peer) {
     try {
-      const rejection = rejectUnauthorized(ctx.get('connection'), req)
-      if (rejection !== null) {
-        sendJson(res, rejection.status, { ok: false, error: { code: rejection.code, message: rejection.message } })
+      // 鉴权由载体完成：路由声明 `auth: 'required'`，通过后把 Peer 作为最后一个参数传进来。
+      // 拿不到 Peer 说明这次请求没有通过准入（或载体是旧版本），一律按未认证处理。
+      if (peer === undefined || peer === null) {
+        sendJson(res, 401, { ok: false, error: { code: 'UNAUTHORIZED', message: 'not authenticated' } })
         return
       }
       const url = new URL(req.url ?? '/', 'http://localhost')
@@ -2195,11 +2174,13 @@ export function apply(ctx, config) {
   const loadBoard = createBoardLoader(deps, options)
   const loadProject = createProjectLoader(deps, options)
 
-  ctx.inject(['webServer', 'connection'], scoped => {
+  ctx.inject(['webServer'], scoped => {
     scoped.effect(() => {
       const remove = scoped.webServer.register({
         kind: 'prefix',
         path: ROUTE_PREFIX,
+        // 默认就是 required；显式写出来，免得以后默认值变了悄悄变成匿名路由。
+        auth: 'required',
         handler: createRouteHandler(scoped, loadBoard, loadProject, options),
       })
       return () => {
