@@ -960,7 +960,7 @@ window.__ModuleLoader__.load({
                 key: 'session',
                 type: 'button',
                 className: 'ga-file-session ga-file-session-click',
-                title: translate('file.sessionHint'),
+                title: `${translate('file.sessionHint')} · ${session.at === undefined ? '' : stampLabel(session.at)}`,
                 onClick: () => onOpenSession(session.id),
               }, translate('file.session', { name: label }))
               : h('span', {

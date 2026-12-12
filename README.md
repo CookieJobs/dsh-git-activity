@@ -118,6 +118,8 @@ Defaults live in `cordis.patch.yml`. To change them, override the same row id in
 | `maxDiffLines` | `400` | Diff lines returned for one commit before truncating |
 | `maxDiffFiles` | `30` | Files returned for one commit |
 | `morningBrief` | off | Create a daily digest task; see below |
+| `backfillSessions` | `150` | Sessions scanned once at startup to rebuild Session attribution from logs |
+| `backfillDays` | `90` | How far back that scan looks |
 
 ```yaml
 - insert:
@@ -177,11 +179,21 @@ manage it yourself; setting `morningBrief: false` stops the plugin from recreati
 - **The hidden list** is stored on the Host at `$DSH_HOME/git-activity/hidden.json` (default
   `~/.dsh/git-activity/hidden.json`), keyed by workspace id. Delete that file to clear it.
 - **The right-sidebar tab is per Session**, because DSH persists right-sidebar layouts per Session.
-- **Session attribution has a horizon.** DSH keeps a turn's changed-file list in Host memory only, so the
-  plugin records it as it happens into `$DSH_HOME/git-activity/attribution.json`. Files changed before
-  the plugin was installed, or before this Host process started, have no tag; the tag also names the
-  Session whose turn swept the change, not the exact write, so a file edited by two Sessions in the same
-  turn is attributed to whichever recorded last.
+- **How "changed in Session X" is worked out.** DSH keeps a turn's changed-file list in Host memory only,
+  so the plugin rebuilds attribution from durable evidence in three layers, all stored in
+  `$DSH_HOME/git-activity/attribution.json`:
+  1. **live turn snapshots** — DSH's `workspaceChanges` while the Session runs (covers any tool,
+     including shell commands);
+  2. **file-tool calls from the session log** — every `write` / `edit` / `apply_patch` /
+     `str_replace_editor` call is replayed from the persisted log, which is what makes history from
+     before the plugin was installed visible;
+  3. **turn windows** — each turn's start and end, matched against a file's modified time, which
+     recovers shell-driven edits retroactively.
+  A tag is only shown while the recorded change still explains the file's current contents: if the file
+  was modified after the recording, the tag is dropped. Files changed outside any DSH turn — by another
+  agent, your editor, or a script — therefore stay untagged, which is the honest answer. Attribution is
+  a time-based approximation at the edges: a file edited by two Sessions in one turn, or edited by you
+  during a turn, is attributed to that turn.
 - **Diff reading is read-only and bounded.** One commit returns at most `maxDiffFiles` files and
   `maxDiffLines` lines; merge commits show no per-side diff. Nothing is fetched or written.
 

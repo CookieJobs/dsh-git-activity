@@ -112,6 +112,8 @@ git clone https://github.com/CookieJobs/dsh-git-activity.git
 | `maxDiffLines` | `400` | 单条提交最多返回的 diff 行数 |
 | `maxDiffFiles` | `30` | 单条提交最多返回的文件数 |
 | `morningBrief` | 关闭 | 创建每日晨报定时任务，见下文 |
+| `backfillSessions` | `150` | 启动时回填一次归属，最多扫描多少个会话 |
+| `backfillDays` | `90` | 回填往回看多少天 |
 
 ```yaml
 - insert:
@@ -163,9 +165,15 @@ Agent 会用 `schedule_create` 建一个调用 `git_activity_digest` 的任务�
 - **隐藏列表**保存在 Host 侧 `$DSH_HOME/git-activity/hidden.json`（默认 `~/.dsh/git-activity/hidden.json`），
   按工作区 id 记录；删掉该文件即全部恢复。
 - **右侧栏标签是按 Session 的**，因为 DSH 本身按 Session 持久化右侧栏布局。
-- **会话归属有起点**：DSH 只在 Host 内存里保存每一轮的改动文件清单，所以插件在事件到达时自己记一份到
-  `$DSH_HOME/git-activity/attribution.json`。插件装好之前、或本次 Host 启动之前改的文件不会有标签；
-  标签指向「哪一轮扫到了这个改动」而不是精确的那次写入，所以同一轮里被两个会话改过的文件会归给最后记录的那个。
+- **「来自某个会话」是怎么算出来的**：DSH 只在 Host 内存里保存每一轮的改动清单，所以插件用**三层持久证据**重建，
+  统一存在 `$DSH_HOME/git-activity/attribution.json`：
+  1. **实时回合快照** —— 会话运行期间读 DSH 的 `workspaceChanges`（任意工具都覆盖，包括 shell 命令）；
+  2. **会话日志里的文件工具调用** —— 从持久化日志重放 `write` / `edit` / `apply_patch` /
+     `str_replace_editor`，这是「插件装好之前的改动也能看到」的原因；
+  3. **回合时间窗** —— 记录每一轮的起止时间，用文件修改时间去匹配，把 shell 改掉的文件也回溯出来。
+  只有当记录的改动**仍然解释文件当前内容**时才显示标签：文件在记录之后又被改过，标签会被丢掉。
+  因此「DSH 之外改的」（别的 Agent、你的编辑器、脚本）不会被打标签 —— 这才是诚实的答案。
+  边界处仍是按时间近似：同一轮里被两个会话改过、或你在某一轮期间自己也改过，会算到那一轮头上。
 - **diff 只读且有上限**：单条提交最多 `maxDiffFiles` 个文件、`maxDiffLines` 行；合并提交不展示逐侧 diff。不联网、不写仓库。
 
 ## 开发

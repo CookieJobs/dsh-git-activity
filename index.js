@@ -60,6 +60,8 @@ const DEFAULTS = {
   maxDiffLines: 400,
   maxDiffFiles: 30,
   morningBrief: null,
+  backfillSessions: 150,
+  backfillDays: 90,
 }
 
 /** 晨报任务的固定标题：用它认出「这个任务是我们建的」，避免重复创建。 */
@@ -163,46 +165,131 @@ function attributionStateFile() {
 }
 
 /** 归属表保留多久（天）与最多多少条，防止无限增长。 */
-const ATTRIBUTION_MAX_AGE_DAYS = 30
-const ATTRIBUTION_MAX_ENTRIES = 5000
+const ATTRIBUTION_MAX_AGE_DAYS = 90
+const ATTRIBUTION_MAX_ENTRIES = 8000
+/** 保留多少个回合时间窗（用于回溯 bash 改动）。 */
+const ATTRIBUTION_MAX_WINDOWS = 2000
 
 /**
- * 读「文件 → 最后改动它的会话」表。
+ * 会写文件的工具，以及从参数里取路径的方式。
  *
- * DSH 的 `workspaceChanges` 只把每一轮的改动留在 Host 内存里（会话关闭即丢），
- * 所以这里在事件到达时自己记一份，重启后仍能给未提交改动标出「哪个会话动的」。
- * @returns {Map<string, { sessionId: string, title: string, at: number, turn: number }>}
+ * DSH 的 `workspaceChanges` 只把改动清单留在 Host 内存里，所以「谁改了这个文件」
+ * 必须能从**持久化的会话日志**里重建 —— 日志里每条 `tool/call` 都带着工具名和原始参数。
  */
-function readAttribution() {
-  const map = new Map()
+const FILE_WRITE_TOOLS = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor'])
+
+/**
+ * 从一次工具调用里取出它写到的文件路径（未解析成绝对路径）。
+ *
+ * 只认第一方文件工具：它们写的就是参数里那个路径。shell 命令里的重定向、`mv`、
+ * `git commit` 无法可靠解析，靠 `workspace/changes` 的内存快照补。
+ * @param {string} name 工具名。
+ * @param {string} rawArguments 日志里的原始 JSON 字符串。
+ * @returns {string[]} 这次调用写到的路径。
+ */
+function writtenPathsFromCall(name, rawArguments) {
+  if (!FILE_WRITE_TOOLS.has(name)) return []
+  let args
+  try {
+    args = JSON.parse(rawArguments)
+  } catch {
+    return []
+  }
+  if (args === null || typeof args !== 'object') return []
+
+  if (name === 'write' || name === 'edit') {
+    return typeof args.file_path === 'string' ? [args.file_path] : []
+  }
+  if (name === 'str_replace_editor') {
+    // `view` 是只读命令，不产生改动。
+    if (args.command === 'view') return []
+    return typeof args.path === 'string' ? [args.path] : []
+  }
+  // apply_patch：从补丁文本里的文件头取路径。
+  const text = typeof args.input === 'string' ? args.input : ''
+  const paths = []
+  for (const match of text.matchAll(/^\*\*\* (?:Add File|Update File|Delete File): (.+)$/gm)) {
+    paths.push(match[1].trim())
+  }
+  for (const match of text.matchAll(/^\*\*\* Move to: (.+)$/gm)) paths.push(match[1].trim())
+  return paths
+}
+
+/**
+ * 读归属状态。
+ *
+ * `entries` 是「绝对路径 → 最后改动它的会话」；`sessions` 是回填水位线 ——
+ * 记录每个会话已经扫到第几个事件，避免每次都重扫整个日志。
+ * v1 的文件只有 `entries`，读进来后水位线为空，下次回填会补上。
+ * @returns {{ entries: Map<string, object>, sessions: Map<string, object> }}
+ */
+function readAttributionState() {
+  const entries = new Map()
+  const sessions = new Map()
+  const windows = []
   try {
     const parsed = JSON.parse(readFileSync(attributionStateFile(), 'utf8'))
-    const entries = parsed?.entries
-    if (entries === null || typeof entries !== 'object') return map
     const cutoff = Date.now() - ATTRIBUTION_MAX_AGE_DAYS * 86_400_000
-    for (const [path, value] of Object.entries(entries)) {
-      if (value === null || typeof value !== 'object') continue
-      if (typeof value.sessionId !== 'string' || !Number.isFinite(value.at)) continue
-      if (value.at < cutoff) continue
-      map.set(path, {
-        sessionId: value.sessionId,
-        title: typeof value.title === 'string' ? value.title : '',
-        at: value.at,
-        turn: Number.isFinite(value.turn) ? value.turn : 0,
-      })
+    const rawEntries = parsed?.entries
+    if (rawEntries !== null && typeof rawEntries === 'object') {
+      for (const [path, value] of Object.entries(rawEntries)) {
+        if (value === null || typeof value !== 'object') continue
+        if (typeof value.sessionId !== 'string' || !Number.isFinite(value.at)) continue
+        if (value.at < cutoff) continue
+        entries.set(path, {
+          sessionId: value.sessionId,
+          title: typeof value.title === 'string' ? value.title : '',
+          at: value.at,
+          turn: Number.isFinite(value.turn) ? value.turn : 0,
+          source: typeof value.source === 'string' ? value.source : 'turn',
+        })
+      }
+    }
+    const rawWindows = parsed?.windows
+    if (Array.isArray(rawWindows)) {
+      for (const window of rawWindows) {
+        if (window === null || typeof window !== 'object') continue
+        if (typeof window.sessionId !== 'string') continue
+        if (!Number.isFinite(window.start) || !Number.isFinite(window.end)) continue
+        if (window.end < Date.now() - ATTRIBUTION_MAX_AGE_DAYS * 86_400_000) continue
+        windows.push({
+          sessionId: window.sessionId,
+          title: typeof window.title === 'string' ? window.title : '',
+          cwd: typeof window.cwd === 'string' ? window.cwd : '',
+          start: window.start,
+          end: window.end,
+        })
+      }
+    }
+    const rawSessions = parsed?.sessions
+    if (rawSessions !== null && typeof rawSessions === 'object') {
+      for (const [id, value] of Object.entries(rawSessions)) {
+        if (value === null || typeof value !== 'object') continue
+        if (!Number.isFinite(value.lastSeq)) continue
+        sessions.set(id, { lastSeq: value.lastSeq })
+      }
     }
   } catch {
     // 文件缺失或损坏都当作没有记录：这是增强信息，不值得报错。
   }
-  return map
+  return { entries, sessions, windows }
 }
 
-/** 原子写归属表；超过上限时保留最新的那些。 */
-function writeAttribution(map) {
-  const entries = [...map.entries()]
+/** 原子写归属状态；条目与回合窗口超过上限时保留最新的那些。 */
+function writeAttributionState(state) {
+  const entries = [...state.entries.entries()]
     .sort((left, right) => right[1].at - left[1].at)
     .slice(0, ATTRIBUTION_MAX_ENTRIES)
-  const payload = { version: 1, entries: Object.fromEntries(entries) }
+  const windows = (Array.isArray(state.windows) ? state.windows : [])
+    .filter(window => window.end >= Date.now() - ATTRIBUTION_MAX_AGE_DAYS * 86_400_000)
+    .sort((left, right) => right.end - left.end)
+    .slice(0, ATTRIBUTION_MAX_WINDOWS)
+  const payload = {
+    version: 3,
+    entries: Object.fromEntries(entries),
+    sessions: Object.fromEntries(state.sessions),
+    windows,
+  }
   const directory = stateDirectory()
   mkdirSync(directory, { recursive: true })
   const file = attributionStateFile()
@@ -212,28 +299,319 @@ function writeAttribution(map) {
 }
 
 /**
- * 监听 `workspace/changes` 事件，把「这一轮改了哪些文件」落到本地归属表。
+ * 记一条归属：同一路径保留最新的一次。
+ * @param {Map<string, object>} entries 归属表。
+ * @param {string} rawPath 日志/快照里的路径（可能是相对路径）。
+ * @param {string} cwd 会话工作目录，用于解析相对路径。
+ * @param {{ sessionId: string, title: string, at: number, turn?: number, source: 'log'|'turn' }} meta
+ * @returns {boolean} 是否真的写入了（解析不出绝对路径时为 false）。
+ */
+function recordAttribution(entries, rawPath, cwd, meta) {
+  const raw = typeof rawPath === 'string' ? rawPath.trim() : ''
+  if (raw === '') return false
+  const cwdSafe = typeof cwd === 'string' ? cwd : ''
+  if (!isAbsolute(raw) && cwdSafe === '') return false
+  const absolute = safeRealpath(isAbsolute(raw) ? raw : resolve(cwdSafe, raw))
+  const previous = entries.get(absolute)
+  if (previous !== undefined && previous.at > meta.at) return false
+  // 实时捕获拿不到会话标题（Session 上没有标题字段），别用空串盖掉回填写进来的标题。
+  const title = typeof meta.title === 'string' && meta.title !== ''
+    ? meta.title
+    : (previous?.title ?? '')
+  entries.set(absolute, {
+    sessionId: meta.sessionId,
+    title,
+    at: meta.at,
+    turn: Number.isFinite(meta.turn) ? meta.turn : 0,
+    source: meta.source,
+  })
+  return true
+}
+
+/**
+ * 回合结束时按「文件修改时间」补记归属。
  *
- * 只记本进程里活着的会话（Host 内存中才有文件清单）；插件装上之前的会话没有记录，
- * 这是设计上的边界，界面会说明。
+ * 这是覆盖 shell 改动的关键：`tool/call` 只能看到第一方文件工具，而 Agent 用 bash
+ * 里的 `mv`/`sed`/脚本改的文件，只有对比工作区状态才看得见。回合开始时记下时间点，
+ * 回合结束时把「仍然是未提交、且 mtime 落在这一回合之后」的文件记给这个会话。
+ *
+ * 代价是它按时间近似：同一回合里用户自己或另一个并发会话改了同一个仓库，也会被算进来。
+ * 这与 DSH 自己的 `workspaceChanges` 行为一致（整棵工作区快照同样不看是谁改的）。
  * @param {object} ctx Cordis Host 上下文。
+ * @param {{ entries: Map, sessions: Map }} state 归属状态（会被就地修改）。
+ * @param {object} options 归一化配置。
  * @param {{ info: Function, warn: Function }} log
  * @returns {() => void} 清理函数。
  */
-function mountAttributionCapture(ctx, log) {
-  const map = readAttribution()
+function mountTurnAttribution(ctx, state, options, log) {
+  /** 会话 id → 本回合开始时间。 */
+  const turnStarts = new Map()
+  /** 正在处理的会话，避免同一会话并发跑 git。 */
+  const running = new Set()
+  /** 已经排队、等待下次处理的会话。 */
+  const queued = new Set()
+  let closed = false
+
+  const processSession = async session => {
+    if (closed || running.has(session.id)) return
+    running.add(session.id)
+    try {
+      const cwd = typeof session.cwd === 'string' ? session.cwd : ''
+      if (cwd === '') return
+      const started = turnStarts.get(session.id)
+      if (!Number.isFinite(started)) return
+      const [top, status] = await Promise.all([
+        runGit(cwd, ['rev-parse', '--show-toplevel'], options),
+        runGit(cwd, ['status', '--porcelain'], options),
+      ])
+      if (closed || !top.ok || !status.ok) return
+      const root = top.stdout.trim()
+      if (root === '') return
+      // 早两秒的宽容：文件系统时间戳精度与 git 写 index 的先后都可能差一点点。
+      const threshold = started - 2000
+      let recorded = false
+      for (const line of status.stdout.split('\n')) {
+        if (line.trim() === '') continue
+        const relative = line.slice(3).replace(/\/+$/, '')
+        if (relative === '') continue
+        const absolute = join(root, relative)
+        let mtime = 0
+        try {
+          mtime = statSync(absolute).mtimeMs
+        } catch {
+          continue
+        }
+        if (!(mtime >= threshold)) continue
+        if (recordAttribution(state.entries, absolute, root, {
+          sessionId: session.id,
+          title: typeof session.header?.title === 'string' ? session.header.title : '',
+          at: mtime,
+          turn: 0,
+          source: 'turn',
+        })) recorded = true
+      }
+      if (recorded) {
+        try {
+          writeAttributionState(state)
+        } catch (error) {
+          log.warn(`git-activity: 归属表写入失败 ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+    } catch {
+      // 单次回合失败不影响后续回合。
+    } finally {
+      running.delete(session.id)
+      if (queued.delete(session.id) && !closed) void processSession(session)
+    }
+  }
+
+  const listener = (session, event) => {
+    try {
+      if (closed || event === null || event === undefined) return
+      if (event.type === 'turn/start') {
+        turnStarts.set(session.id, Number.isFinite(event.time) ? event.time : Date.now())
+        return
+      }
+      if (event.type !== 'turn/end' && event.type !== 'agent/turn-stopping') return
+      if (!turnStarts.has(session.id)) return
+      if (running.has(session.id)) {
+        queued.add(session.id)
+        return
+      }
+      // 让出当前事件循环：会话主流程不该等这些 git 调用。
+      setTimeout(() => { void processSession(session) }, 0)
+    } catch {
+      // 归属是增强信息，任何异常都不该影响主流程。
+    }
+  }
+
+  const dispose = ctx.on('session/event', listener)
+  return () => {
+    closed = true
+    turnStarts.clear()
+    queued.clear()
+    if (typeof dispose === 'function') dispose()
+  }
+}
+
+/**
+ * 从持久化的会话日志回填归属表。
+ *
+ * 这是解决「插件装好之前、Host 重启之后就没有归属」的关键：日志里每一轮的工具调用
+ * 都在，扫一遍就能重建历史。只扫没扫过的会话，以及当前还活着的会话；子代理会话
+ * 归到它的父会话，避免标签指向一个用户打不开的会话。
+ * @param {object} ctx Cordis Host 上下文。
+ * @param {{ entries: Map, sessions: Map }} state 归属状态（会被就地修改）。
+ * @param {object} options 归一化配置。
+ * @param {{ info: Function, warn: Function }} log
+ * @returns {Promise<number>} 本次扫描到的工具调用数。
+ */
+async function backfillAttribution(ctx, state, options, log) {
+  const query = ctx.get('sessionQuery')
+  if (query === undefined || query === null
+    || typeof query.listSessions !== 'function'
+    || typeof query.readSession !== 'function') {
+    return 0
+  }
+  let records
+  try {
+    records = await query.listSessions()
+  } catch (error) {
+    log.warn(`git-activity: 会话列表读取失败 ${error instanceof Error ? error.message : String(error)}`)
+    return 0
+  }
+  const liveIds = new Set(
+    (typeof ctx.get('sessions')?.list === 'function' ? ctx.get('sessions').list() : [])
+      .map(session => session.id),
+  )
+  const cutoff = Date.now() - options.backfillDays * 86_400_000
+  const pending = (records ?? [])
+    .filter(record => record?.header !== undefined)
+    .filter(record => (record.header.createdAt ?? 0) >= cutoff)
+    .filter(record => state.sessions.get(record.header.id) === undefined || liveIds.has(record.header.id))
+    .sort((left, right) => (right.header.createdAt ?? 0) - (left.header.createdAt ?? 0))
+    .slice(0, options.backfillSessions)
+  if (pending.length === 0) return 0
+
+  // 标题单独批量取一次：日志里没有标题，标签要显示「来自 某个会话」得有名字。
+  const titles = new Map()
+  if (typeof query.readTitleSnapshots === 'function') {
+    try {
+      const observations = await query.readTitleSnapshots(pending.map(record => record.header.id))
+      for (const observation of observations ?? []) {
+        if (observation?.status !== 'fulfilled') continue
+        const id = observation.sessionId
+        const title = observation.value?.title?.title
+        if (typeof id === 'string' && typeof title === 'string' && title !== '') titles.set(id, title)
+      }
+    } catch {
+      // 标题读不到就退回会话 id 的尾号，不影响归属本身。
+    }
+  }
+
+  let scannedCalls = 0
+  for (const record of pending) {
+    const id = record.header.id
+    try {
+      const snapshot = await query.readSession(id)
+      const header = snapshot.session ?? record.header
+      // 子代理的改动归给父会话：用户要能点开那个标签。
+      const targetId = typeof header.origin === 'string' && header.origin === 'subagent'
+        && typeof header.parentSession === 'string'
+        ? header.parentSession
+        : id
+      const title = titles.get(targetId) ?? titles.get(id) ?? ''
+      const cwd = typeof header.cwd === 'string' ? header.cwd : ''
+      const inherited = Number(snapshot.inheritedEventCount ?? 0)
+      const from = state.sessions.get(id)?.lastSeq ?? 0
+      let lastSeq = from
+      /** 只在新扫到的事件里收窗口，避免重复。 */
+      let turnStart = null
+      const events = Array.isArray(snapshot.events) ? snapshot.events : []
+      for (let index = 0; index < events.length; index += 1) {
+        const event = events[index]
+        if (index < inherited) continue
+        if (Number.isFinite(event.seq)) lastSeq = Math.max(lastSeq, event.seq)
+        if (Number.isFinite(event.seq) && event.seq <= from) {
+          // 已扫过的事件仍需要配对 turn/start，才能正确闭合跨越水位线的回合。
+          if (event.type === 'turn/start' && Number.isFinite(event.time)) turnStart = event.time
+          continue
+        }
+        // 回合窗口：用于回溯「这一回合里被 shell 改掉的文件」。
+        if (event.type === 'turn/start') {
+          if (Number.isFinite(event.time)) turnStart = event.time
+          continue
+        }
+        if (event.type === 'turn/end') {
+          if (turnStart !== null && Number.isFinite(event.time) && event.time > turnStart) {
+            state.windows = state.windows ?? []
+            state.windows.push({
+              sessionId: targetId,
+              title,
+              cwd,
+              start: turnStart,
+              end: event.time,
+            })
+          }
+          turnStart = null
+          continue
+        }
+        if (event.type !== 'tool/call') continue
+        const data = event.data ?? {}
+        if (typeof data.name !== 'string') continue
+        scannedCalls += 1
+        for (const rawPath of writtenPathsFromCall(data.name, data.arguments)) {
+          recordAttribution(state.entries, rawPath, cwd, {
+            sessionId: targetId,
+            title,
+            at: Number.isFinite(event.time) ? event.time : Date.now(),
+            turn: Number.isFinite(data.turn) ? data.turn : 0,
+            source: 'log',
+          })
+        }
+      }
+      state.sessions.set(id, { lastSeq })
+    } catch {
+      // 单个会话读失败不影响其它会话。
+    }
+  }
+  log.info(`git-activity: 归属回填扫描 ${pending.length} 个会话、${scannedCalls} 次工具调用`)
+  return scannedCalls
+}
+
+/**
+ * 监听会话事件，实时记归属。
+ *
+ * 两条来源：`workspace/changes` 的内存快照（覆盖 shell 等任意改法，最准），
+ * 以及 `tool/call` 的参数（不依赖那个服务，重启后靠回填补齐）。
+ * @param {object} ctx Cordis Host 上下文。
+ * @param {{ entries: Map, sessions: Map }} state 归属状态（会被就地修改）。
+ * @param {{ info: Function, warn: Function }} log
+ * @returns {() => void} 清理函数。
+ */
+function mountAttributionCapture(ctx, state, log) {
   let timer = null
   let dirty = false
+
+  /**
+   * 实时捕获拿不到会话标题，落盘前补一次：只查缺标题的那些会话，最多 100 个。
+   * 标题查询要读日志，所以只在真正需要时做。
+   */
+  const enrichTitles = async () => {
+    const query = ctx.get('sessionQuery')
+    if (query === undefined || query === null || typeof query.readTitleSnapshots !== 'function') return
+    const missing = new Set()
+    for (const entry of state.entries.values()) {
+      if (entry.title === '') missing.add(entry.sessionId)
+    }
+    const ids = [...missing].slice(0, 100)
+    if (ids.length === 0) return
+    try {
+      const observations = await query.readTitleSnapshots(ids)
+      const titles = new Map()
+      for (const observation of observations ?? []) {
+        if (observation?.status !== 'fulfilled') continue
+        const title = observation.value?.title?.title
+        if (typeof title === 'string' && title !== '') titles.set(observation.sessionId, title)
+      }
+      if (titles.size === 0) return
+      for (const entry of state.entries.values()) {
+        if (entry.title === '' && titles.has(entry.sessionId)) entry.title = titles.get(entry.sessionId)
+      }
+    } catch {
+      // 补标题失败不影响归属本身。
+    }
+  }
 
   const flush = () => {
     timer = null
     if (!dirty) return
     dirty = false
-    try {
-      writeAttribution(map)
-    } catch (error) {
-      log.warn(`git-activity: 归属表写入失败 ${error instanceof Error ? error.message : String(error)}`)
-    }
+    void enrichTitles()
+      .then(() => writeAttributionState(state))
+      .catch(error => {
+        log.warn(`git-activity: 归属表写入失败 ${error instanceof Error ? error.message : String(error)}`)
+      })
   }
   const schedule = () => {
     dirty = true
@@ -244,7 +622,28 @@ function mountAttributionCapture(ctx, log) {
 
   const listener = (session, event) => {
     try {
-      if (event === null || event === undefined || event.type !== 'workspace/changes') return
+      if (event === null || event === undefined) return
+      const cwd = typeof session.cwd === 'string' ? session.cwd : ''
+
+      if (event.type === 'tool/call') {
+        const data = event.data ?? {}
+        if (typeof data.name !== 'string') return
+        const paths = writtenPathsFromCall(data.name, data.arguments)
+        if (paths.length === 0) return
+        for (const rawPath of paths) {
+          recordAttribution(state.entries, rawPath, cwd, {
+            sessionId: session.id,
+            title: typeof session.header?.title === 'string' ? session.header.title : '',
+            at: Number.isFinite(event.time) ? event.time : Date.now(),
+            turn: Number.isFinite(data.turn) ? data.turn : 0,
+            source: 'log',
+          })
+        }
+        schedule()
+        return
+      }
+
+      if (event.type !== 'workspace/changes') return
       const service = ctx.get('workspaceChanges')
       if (service === undefined || service === null || typeof service.summary !== 'function') return
       const summary = service.summary(session.id, event.seq)
@@ -252,9 +651,13 @@ function mountAttributionCapture(ctx, log) {
       const title = typeof session.header?.title === 'string' ? session.header.title : ''
       const at = Number.isFinite(event.time) ? event.time : Date.now()
       for (const file of summary.files) {
-        if (file === null || typeof file.path !== 'string') continue
-        const absolute = isAbsolute(file.path) ? file.path : resolve(summary.cwd ?? session.cwd ?? '', file.path)
-        map.set(absolute, { sessionId: session.id, title, at, turn: summary.turn ?? 0 })
+        recordAttribution(state.entries, file?.path, summary.cwd ?? cwd, {
+          sessionId: session.id,
+          title,
+          at,
+          turn: summary.turn ?? 0,
+          source: 'turn',
+        })
       }
       schedule()
     } catch {
@@ -267,7 +670,7 @@ function mountAttributionCapture(ctx, log) {
     if (timer !== null) clearTimeout(timer)
     timer = null
     try {
-      if (dirty) writeAttribution(map)
+      if (dirty) writeAttributionState(state)
     } catch {
       // 卸载时的写入失败无需上报。
     }
@@ -304,6 +707,8 @@ function normalizeOptions(raw) {
     maxDiffLines: clampInt(source.maxDiffLines, DEFAULTS.maxDiffLines, 20, 5000),
     maxDiffFiles: clampInt(source.maxDiffFiles, DEFAULTS.maxDiffFiles, 1, 200),
     morningBrief: normalizeMorningBrief(source.morningBrief),
+    backfillSessions: clampInt(source.backfillSessions, DEFAULTS.backfillSessions, 0, 2000),
+    backfillDays: clampInt(source.backfillDays, DEFAULTS.backfillDays, 1, 3650),
   }
 }
 
@@ -339,20 +744,50 @@ function runGit(cwd, args, options) {
 }
 
 /**
+ * 用一个文件的修改时间去回合窗口里找「哪一回合改的」。
+ *
+ * 这是回溯 shell 改动的手段：日志里没有 bash 改的文件名，但有这一回合的起止时间。
+ * 同一仓库有多个重叠回合时取最晚开始的那个 —— 越新的回合越可能是它改的。
+ * @param {Array<object>} windows 回合窗口。
+ * @param {string} root 仓库根（realpath）。
+ * @param {number} mtime 文件修改时间。
+ * @returns {object | null} 命中的窗口。
+ */
+function matchTurnWindow(windows, root, mtime) {
+  if (!Array.isArray(windows) || windows.length === 0) return null
+  const slack = 5000
+  let best = null
+  for (const window of windows) {
+    if (!(mtime >= window.start - slack && mtime <= window.end + slack)) continue
+    const cwd = typeof window.cwd === 'string' ? window.cwd : ''
+    if (cwd === '') continue
+    const resolvedCwd = safeRealpath(cwd)
+    // 会话工作目录必须在仓库里（或就是仓库根），否则不是这个仓库的改动。
+    if (resolvedCwd !== root && !resolvedCwd.startsWith(`${root}/`)) continue
+    if (best === null || window.start > best.start) best = window
+  }
+  return best
+}
+
+/**
  * 给未提交文件附上「最后改动它的会话」。
  *
  * 归属表按绝对路径记录，`git status` 给的是仓库相对路径，这里用仓库根拼回去。
+ * 直接命中优先；没命中就按文件修改时间去回合窗口里回溯（覆盖 shell 改动）。
  * 找不到就不加字段 —— 宁可没有，也不给错。
  * @param {object} dirty `parseStatus` 的结果。
  * @param {string} root 仓库根。
  * @param {Map<string, object>} attribution 归属表。
+ * @param {Array<object>} [windows] 回合窗口。
  */
-function attachAttribution(dirty, root, attribution) {
-  if (attribution.size === 0) return
+function attachAttribution(dirty, root, attribution, windows) {
+  // 没有直接归属也还有回合窗口可用，两者都空才真的没事可做。
+  if (attribution.size === 0 && !(Array.isArray(windows) && windows.length > 0)) return
   const entries = dirty.files ?? []
   for (const file of entries) {
     const absolute = join(root, file.path.replace(/\/+$/, ''))
-    let hit = attribution.get(absolute)
+    // 归属按 realpath 存（git 报解析后的路径，工具参数可能是符号链接形式），两边都试。
+    let hit = attribution.get(absolute) ?? attribution.get(safeRealpath(absolute))
     if (hit === undefined && file.path.endsWith('/')) {
       // 未跟踪目录：命中目录里任意一个文件的归属即可。
       for (const [path, value] of attribution) {
@@ -361,8 +796,34 @@ function attachAttribution(dirty, root, attribution) {
         }
       }
     }
+    // 归属必须解释**最后一次**改动：文件在记录之后又被改过，这条记录就过时了，
+    // 否则界面会把「别人后来改的」算到旧会话头上。
     if (hit !== undefined) {
-      file.session = { id: hit.sessionId, title: hit.title, at: hit.at }
+      let mtime = 0
+      try {
+        mtime = statSync(safeRealpath(absolute)).mtimeMs
+      } catch {
+        mtime = 0
+      }
+      if (mtime > hit.at + 5000) hit = undefined
+    }
+    if (hit === undefined && Array.isArray(windows) && windows.length > 0) {
+      // 回溯：文件什么时候改的，就找覆盖那个时刻的回合。
+      let mtime = 0
+      try {
+        mtime = statSync(safeRealpath(absolute)).mtimeMs
+      } catch {
+        mtime = 0
+      }
+      if (mtime > 0) {
+        const window = matchTurnWindow(windows, safeRealpath(root), mtime)
+        if (window !== null) {
+          hit = { sessionId: window.sessionId, title: window.title, at: mtime, source: 'window' }
+        }
+      }
+    }
+    if (hit !== undefined) {
+      file.session = { id: hit.sessionId, title: hit.title, at: hit.at, source: hit.source ?? 'turn' }
     }
   }
 }
@@ -517,6 +978,7 @@ function safeRealpath(target) {
 async function readRepo(root, options) {
   const since = `${options.days} days ago`
   const attribution = options.attribution instanceof Map ? options.attribution : null
+  const windows = Array.isArray(options.attributionWindows) ? options.attributionWindows : null
   const seenAt = typeof options.seenAt === 'string' && Number.isFinite(Date.parse(options.seenAt))
     ? options.seenAt
     : null
@@ -553,7 +1015,7 @@ async function readRepo(root, options) {
   note(status, 'status')
   if (status.ok) {
     repo.dirty = parseStatus(status.stdout)
-    if (attribution !== null) attachAttribution(repo.dirty, root, attribution)
+    if (attribution !== null) attachAttribution(repo.dirty, root, attribution, windows)
   }
 
   if (!hasCommits) {
@@ -760,9 +1222,11 @@ async function collectBoard(options, deps) {
   // 增量只在「上次查看」落在合理范围内时才有意义；太久以前就不打扰了。
   const sinceUsable = seenAt !== null && Date.now() - Date.parse(seenAt) < 30 * 86_400_000
   const attribution = typeof deps?.attribution === 'function' ? deps.attribution() : null
+  const windows = typeof deps?.attributionWindows === 'function' ? deps.attributionWindows() : null
   const scanOptions = {
     ...(sinceUsable ? { ...options, seenAt } : options),
     ...(attribution instanceof Map ? { attribution } : {}),
+    ...(Array.isArray(windows) && windows.length > 0 ? { attributionWindows: windows } : {}),
   }
   const workspaces = typeof deps?.listWorkspaces === 'function' ? deps.listWorkspaces() : []
   const projects = []
@@ -1701,17 +2165,13 @@ export function apply(ctx, config) {
   }
 
   // Workspace 注册表是可选依赖：没有它时退回默认工作目录，插件依旧可用。
-  let attributionCache = { map: new Map(), at: 0 }
+  // 归属状态在内存里维护一份，扫描直接读它；落盘由事件监听去抖完成。
+  const attributionState = readAttributionState()
   const deps = {
     hiddenIds: () => readHiddenIds(),
     seenAt: () => readSeenAt(),
-    // 归属表给每次扫描用；缓存 5 秒，避免轮询时反复读盘。
-    attribution() {
-      if (Date.now() - attributionCache.at > 5000) {
-        attributionCache = { map: readAttribution(), at: Date.now() }
-      }
-      return attributionCache.map
-    },
+    attribution: () => attributionState.entries,
+    attributionWindows: () => attributionState.windows,
     listWorkspaces() {
       const registry = ctx.get('workspaceRegistry')
       if (registry !== undefined && registry !== null && typeof registry.list === 'function') {
@@ -1753,7 +2213,23 @@ export function apply(ctx, config) {
   })
 
   // ③ 记录「哪一轮改了哪些文件」，供未提交改动标注来源会话。
-  ctx.effect(() => mountAttributionCapture(ctx, log), 'git-activity: change attribution')
+  ctx.effect(() => mountAttributionCapture(ctx, attributionState, log), 'git-activity: change attribution')
+  ctx.effect(() => mountTurnAttribution(ctx, attributionState, options, log), 'git-activity: turn attribution')
+
+  // ③ 回填历史：日志里每一轮的工具调用都在，扫一遍就能覆盖插件安装前的改动。
+  //    放在会话存储就绪之后跑，不阻塞插件启动。
+  if (options.backfillSessions > 0) {
+    ctx.inject(['sessions'], () => {
+      void (async () => {
+        try {
+          await backfillAttribution(ctx, attributionState, options, log)
+          writeAttributionState(attributionState)
+        } catch (error) {
+          log.warn(`git-activity: 归属回填失败 ${error instanceof Error ? error.message : String(error)}`)
+        }
+      })()
+    })
+  }
 
   // ⑥ 晨报：只有用户在配置里显式开启才创建。
   if (options.morningBrief !== null) {
