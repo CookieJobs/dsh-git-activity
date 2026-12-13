@@ -58,7 +58,8 @@
     "dashboard"
   ],
   "scripts": {
-    "check": "node scripts/check.mjs"
+    "check": "node scripts/check.mjs",
+    "check:dsh": "node scripts/check-dsh.mjs"
   },
   "publishConfig": {
     "access": "public"

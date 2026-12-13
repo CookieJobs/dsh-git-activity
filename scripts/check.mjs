@@ -98,6 +98,8 @@ if (manifest !== undefined) {
 checkSyntax('index.js')
 checkSyntax('client.js')
 checkSyntax('scripts/check.mjs')
+// 升级兼容检查脚本本身也要能解析：它在没有 DSH 的环境里只跳过、不崩溃。
+checkSyntax('scripts/check-dsh.mjs')
 
 // ---------------------------------------------------------------- locales
 

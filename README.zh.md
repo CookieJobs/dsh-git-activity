@@ -187,10 +187,12 @@ Agent 会用 `schedule_create` 建一个调用 `git_activity_digest` 的任务�
 | `locale/en.json`、`locale/zh.json` | 插件管理页里的标题与描述 |
 | `market/index.json` | 插件市场索引条目，按 commit 固定版本 |
 | `scripts/check.mjs` | 仓库自检：语法、manifest 接线、语言文件、市场索引 |
+| `scripts/check-dsh.mjs` | 针对已安装 DSH 的兼容检查：版本 + 插件用到的每个扩展点 |
 | `docs/board*.png` | README 配图，由插件真实组件渲染生成 |
 
 ```sh
-npm run check   # 不需要安装任何依赖
+npm run check        # 不需要安装任何依赖
+npm run check:dsh    # DSH 升级后跑：版本 + 扩展点
 ```
 
 没有构建步骤。改完文件重新安装 bundle（或在**插件**页面重新加载）即可生效。

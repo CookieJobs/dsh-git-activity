@@ -208,10 +208,12 @@ manage it yourself; setting `morningBrief: false` stops the plugin from recreati
 | `locale/en.json`, `locale/zh.json` | Plugin Manager title and description |
 | `market/index.json` | The plugin-market index entry, pinned to a commit |
 | `scripts/check.mjs` | Repository checks: syntax, manifest wiring, locales, market index |
+| `scripts/check-dsh.mjs` | Compatibility check against the installed DSH: version and every extension point the plugin uses |
 | `docs/board*.png` | README figures, rendered from the shipped components |
 
 ```sh
-npm run check   # no dependencies required
+npm run check        # no dependencies required
+npm run check:dsh    # after a DSH upgrade: version + extension points
 ```
 
 There is nothing to build. Edit a file, then reinstall the bundle (or reload it from **Plugins**) to
