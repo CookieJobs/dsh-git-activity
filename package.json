@@ -1,6 +1,6 @@
 {
   "name": "dsh-git-activity",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "description": "Project activity board for DeepSeek Harness: follow-up attention, an Agent work ledger, read-only worktree context, commits, diffs, stale warnings and Session attribution for every workspace project.",
   "license": "MIT",
   "author": "CookieJobs",

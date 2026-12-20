@@ -41,8 +41,8 @@
         "zh": "项目进展看板"
       },
       "description": {
-        "en": "Recent commits, uncommitted changes and session activity for every workspace project, read straight from local Git.",
-        "zh": "一个看板汇总各工作区项目的最近提交、未提交改动与会话活跃度，直接读取本地 Git。"
+        "en": "Read-only local Git board for every workspace project: follow-up attention, an Agent work ledger, worktree status, commits, diffs and Markdown digests.",
+        "zh": "汇总所有工作区项目的只读本地 Git 看板：需要跟进的事项、Agent 工作账本、worktree 状态、提交、diff 与 Markdown 摘要。"
       },
       "icon": "https://raw.githubusercontent.com/CookieJobs/dsh-git-activity/main/icon.svg",
       "author": "CookieJobs",
@@ -57,7 +57,9 @@
           "commits",
           "activity",
           "dashboard",
-          "workspace"
+          "workspace",
+          "attention",
+          "worktree"
         ],
         "labels": [
           "git",
@@ -67,8 +69,8 @@
       },
       "versions": [
         {
-          "version": "0.2.4",
-          "publishTimestamp": 1797134546,
+          "version": "0.3.0",
+          "publishTimestamp": 1797770004,
           "source": {
             "type": "npm"
           },
