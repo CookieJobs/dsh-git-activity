@@ -7,11 +7,13 @@
 
 English | [中文](README.zh.md)
 
-A DeepSeek Harness (DSH) plugin that answers one question every day:
-**what changed recently in each of my projects?**
+A DeepSeek Harness (DSH) plugin that answers two questions every day:
+**what changed recently in each of my projects, and what needs me now?**
 
 It reads Git locally and read-only — no GitHub/GitLab account, no network, no tokens — so work
 committed by DSH agents, other agents, your editor or your own terminal all lands in the same view.
+It then adds the part a commit graph cannot give you: an attention list for work that is stuck,
+an Agent work ledger for uncommitted files touched by DSH Sessions, and read-only worktree context.
 
 ![The activity board: an overview strip, one row per project with its branch, uncommitted count, daily commit histogram and latest commit, and a merged commit timeline across all repositories](docs/board.png)
 
@@ -20,19 +22,24 @@ committed by DSH agents, other agents, your editor or your own terminal all land
 DSH shows you a Session, not a project. If you also commit from other agents or editors, there is no
 single place that says "these are the projects that moved today". This plugin adds that place, plus a
 compact status line inside every Session so you never have to leave the conversation to check.
+Because parallel Sessions also leave uncommitted work behind, the board says which of that work is
+still open and which Session touched it; the Agent work ledger shows where the evidence came from.
 
 ## What you get
 
 | Where | What it shows |
 | --- | --- |
 | **Sidebar → board icon** | The full board: overview strip, one row per workspace project (branch, ahead/behind, uncommitted count, daily commit histogram, last commit, stale-work warnings), and a merged commit timeline. Switch 7 / 14 / 30-day windows. |
+| **Needs follow-up** | At the top of the board, only work that needs a person: uncommitted files still linked to DSH Sessions (high priority, with Session links), long-lived uncommitted changes, unpushed commits, and branches with no upstream. Every item lists why it needs attention and the next step. Snooze for 1 day or mark it done; done items return only when the problem fingerprint changes. Muted items can be restored together. |
+| **Agent work ledger** | Groups currently uncommitted files by DSH Session, shows project/repository/path and evidence confidence (`file tool log`, `Session change snapshot`, or `time-window inference`), and opens the Session in one click. Unattributed dirty files are counted separately instead of being guessed. |
 | **"Since your last visit"** | On the first load of each visit, a banner counts what changed since you last opened the board, per project. Dismiss it and it stays gone until the next visit. |
 | **Click any commit** | Opens that commit in place: author, line stats, per-file hunks with add/remove colouring, and a "back to the board" control. Works from the timeline and from a card's commit list. |
 | **Right sidebar detail** | A per-project tab: branch and upstream, changed files, daily histogram, full commit list. "Open full board" switches back. |
+| **Worktrees** | For repositories with more than one worktree: branch or detached HEAD, dirty count, locked/prunable state, and whether a clean merged worktree is a reclaimable candidate. Each worktree lists its DSH Sessions (live cwd plus attributed dirty files). Read-only: the plugin never adds, removes or prunes a worktree. |
 | **Changed files → Session** | Every uncommitted file that a DSH Session touched is tagged with that Session; click the tag to jump to it. |
 | **Monorepos** | A workspace holding several repositories gets one labelled row per repository instead of a single merged view. |
 | **Stale warnings** | Per repository: no commit for N days, uncommitted changes sitting for N days, commits never pushed, a branch with no upstream. |
-| **Copy note** | Renders the current window as Markdown and copies it, ready for a PR, a stand-up note or a chat message. |
+| **Copy note / digest** | Renders Markdown for a PR, a stand-up note or a chat message. It leads with the top three follow-ups, adds what changed since your last visit, then groups commits by Conventional Commit type (`feat`, `fix`, `docs`, `refactor`, …). |
 | **Inside a Session** (under the composer) | One line for the current project: branch, uncommitted files, commits in the window, latest commit. Click it to open the detail panel. |
 | **New Session page** | A compact branch / uncommitted chip next to the workspace and preset controls, so you know the state before you type. |
 | **Agent tool** | `git_activity(days)` returns the board data; `git_activity_digest(days, language)` renders the Markdown note. Both read-only. |
@@ -118,6 +125,7 @@ Defaults live in `cordis.patch.yml`. To change them, override the same row id in
 | `staleUnpushedDays` | `3` | Warn when commits have been unpushed this long |
 | `maxDiffLines` | `400` | Diff lines returned for one commit before truncating |
 | `maxDiffFiles` | `30` | Files returned for one commit |
+| `maxWorktrees` | `8` | Worktrees inspected per repository; the total count is still reported when truncated |
 | `morningBrief` | off | Create a daily digest task; see below |
 | `backfillSessions` | `150` | Sessions scanned once at startup to rebuild Session attribution from logs |
 | `backfillDays` | `90` | How far back that scan looks |
@@ -165,9 +173,9 @@ manage it yourself; setting `morningBrief: false` stops the plugin from recreati
 
 ## Notes and limitations
 
-- **Read-only.** Only `rev-parse`, `status`, `log` and `rev-list` run, always with
-  `--no-optional-locks`, so the plugin never writes to a repository and never fights another agent for
-  `index.lock`. Nothing is sent anywhere.
+- **Read-only.** Only `rev-parse`, `status`, `log`, `rev-list`, `worktree list` and
+  `branch --merged` run, always with `--no-optional-locks`, so the plugin never writes to a repository
+  and never fights another agent for `index.lock`. Nothing is sent anywhere.
 - **Git on `PATH` is required.** When it is missing or a command times out, the affected card shows the
   error instead of pretending there are zero commits.
 - **A workspace inside a larger repository is not counted.** Only repositories at or under the
@@ -179,6 +187,14 @@ manage it yourself; setting `morningBrief: false` stops the plugin from recreati
   commit, and uncommitted work is only visible as changed files.
 - **The hidden list** is stored on the Host at `$DSH_HOME/git-activity/hidden.json` (default
   `~/.dsh/git-activity/hidden.json`), keyed by workspace id. Delete that file to clear it.
+- **Follow-up state** lives at `$DSH_HOME/git-activity/attention.json` (default
+  `~/.dsh/git-activity/attention.json`). `snoozeUntil` lasts 24 hours; `doneSignature` hides a done
+  item until its fingerprint changes (new uncommitted files, a new unpushed commit, a branch/HEAD
+  change, etc.). Delete the file to restore every muted item.
+- **Attention is deliberately narrower than the stale chips.** A repository with no commits for a
+  long time does not enter "Needs follow-up" on that fact alone. Agent-dirty work is high priority;
+  unattributed dirty work, unpushed commits and a missing upstream are listed separately. The list is
+  a prompt for a human decision, not an auto-fix queue.
 - **The right-sidebar tab is per Session**, because DSH persists right-sidebar layouts per Session.
 - **How "changed in Session X" is worked out.** DSH keeps a turn's changed-file list in Host memory only,
   so the plugin rebuilds attribution from durable evidence in three layers, all stored in
@@ -195,6 +211,15 @@ manage it yourself; setting `morningBrief: false` stops the plugin from recreati
   agent, your editor, or a script — therefore stay untagged, which is the honest answer. Attribution is
   a time-based approximation at the edges: a file edited by two Sessions in one turn, or edited by you
   during a turn, is attributed to that turn.
+  The Agent work ledger only lists **currently uncommitted** files and labels `window` evidence as
+  inferred. It does not claim to know which Session made a commit. Attribution entries whose parent
+  directory no longer exists (for example after a project folder is moved) are pruned on the next
+  Host start; a missing path inside an existing repository is kept so deleted-file attribution still
+  works.
+- **Worktrees are inspected read-only and capped.** At most `maxWorktrees` entries per repository are
+  checked; the total count is still shown. `reclaimable` is a heuristic: the branch is already merged
+  into HEAD, the worktree is not main/locked/prunable/detached and its status is clean. It is a hint
+  for manual cleanup, never an automatic deletion.
 - **Diff reading is read-only and bounded.** One commit returns at most `maxDiffFiles` files and
   `maxDiffLines` lines; merge commits show no per-side diff. Nothing is fetched or written.
 
@@ -209,10 +234,15 @@ manage it yourself; setting `morningBrief: false` stops the plugin from recreati
 | `market/index.json` | The plugin-market index entry, pinned to a commit |
 | `scripts/check.mjs` | Repository checks: syntax, manifest wiring, locales, market index |
 | `scripts/check-dsh.mjs` | Compatibility check against the installed DSH: version and every extension point the plugin uses |
+| `test/attention.test.mjs` | Unit tests for status parsing, attention state, work ledger, commit grouping and digest rendering |
+| `test/git.test.mjs` | Temp-repository integration tests for dirty/deleted files, attribution, worktrees and output stripping |
+| `test/client.test.mjs` | Dependency-free React-element smoke tests for dictionaries, attention cards, ledger and worktree UI |
+| `test/route.test.mjs` | HTTP route tests for attention snooze/resolve/clear and digest `since` handling |
 | `docs/board*.png` | README figures, rendered from the shipped components |
 
 ```sh
 npm run check        # no dependencies required
+npm test             # node:test fixtures; needs git on PATH
 npm run check:dsh    # after a DSH upgrade: version + extension points
 ```
 

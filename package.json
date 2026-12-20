@@ -1,7 +1,7 @@
 {
   "name": "dsh-git-activity",
   "version": "0.2.4",
-  "description": "Project activity board for DeepSeek Harness: commits, diffs, uncommitted work, stale warnings and session attribution for every workspace project.",
+  "description": "Project activity board for DeepSeek Harness: follow-up attention, an Agent work ledger, read-only worktree context, commits, diffs, stale warnings and Session attribution for every workspace project.",
   "license": "MIT",
   "author": "CookieJobs",
   "repository": {
@@ -60,7 +60,8 @@
   ],
   "scripts": {
     "check": "node scripts/check.mjs",
-    "check:dsh": "node scripts/check-dsh.mjs"
+    "check:dsh": "node scripts/check-dsh.mjs",
+    "test": "node --test"
   },
   "publishConfig": {
     "access": "public"

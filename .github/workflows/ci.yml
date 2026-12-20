@@ -35,6 +35,9 @@ jobs:
       - name: Check syntax, manifest, locales and market index
         run: npm run check
 
+      - name: Run unit and local-Git fixture tests
+        run: npm test
+
       - name: Verify the bundle installs as a plain directory
         run: |
           # DSH links a local bundle directory; prove the shipped file set is

@@ -56,6 +56,56 @@ window.__ModuleLoader__.load({
       'section.projects': 'Projects',
       'section.activity': 'Recent commits',
       'section.activityCount': '{n} commits',
+      'section.attention': 'Needs follow-up',
+      'section.attentionCount': '{n} item(s)',
+      'section.agentWork': 'Agent work ledger',
+      'section.agentWorkCount': '{sessions} Session(s) · {files} attributed file(s)',
+      'attention.severity.high': 'High',
+      'attention.severity.medium': 'Check',
+      'attention.severity.low': 'Optional',
+      'attention.reason.agentDirty': '{files} uncommitted file(s) still linked to {sessions} Session(s)',
+      'attention.reason.agentDirtyDays': '{files} uncommitted file(s) still linked to {sessions} Session(s) · oldest {days} d',
+      'attention.reason.dirty': '{files} uncommitted change(s) sitting for {days} days',
+      'attention.reason.unpushed': '{count} unpushed commit(s) for {days} days',
+      'attention.reason.noUpstream': 'Branch {branch} has no upstream',
+      'attention.next.agentDirty': 'Open the linked Session, confirm the changes, then commit or clean them up.',
+      'attention.next.dirty': 'Review the changed files, then commit or clean them up.',
+      'attention.next.unpushed': 'Review and push, or confirm these commits stay local only.',
+      'attention.next.noUpstream': 'Set an upstream branch, or confirm this repository is local-only.',
+      'attention.openSession': 'Open Session',
+      'attention.snooze': 'Snooze 1 day',
+      'attention.resolve': 'Done',
+      'attention.working': 'Saving…',
+      'attention.muted': '{snoozed} snoozed · {resolved} done',
+      'attention.restoreAll': 'Restore muted ({n})',
+      'attention.showProject': 'Show project',
+      'ledger.subtitle': 'Uncommitted files currently attributed to DSH Sessions, with where the evidence came from.',
+      'ledger.files': '{n} file(s)',
+      'ledger.openSession': 'Open Session',
+      'ledger.untitled': 'Untitled Session',
+      'ledger.last': 'last touched {when}',
+      'ledger.moreFiles': '+{n} more file(s) in this Session',
+      'ledger.unattributed': '{n} uncommitted file(s) have no Session attribution (changed outside DSH or by another tool).',
+      'ledger.evidence': 'Evidence',
+      'ledger.inferred': 'inferred',
+      'ledger.recorded': 'recorded',
+      'ledger.source.log': 'file tool log',
+      'ledger.source.turn': 'Session change snapshot',
+      'ledger.source.window': 'time-window inference',
+      'ledger.source.live': 'live Session',
+      'worktree.count': '{n} worktrees',
+      'worktree.title': 'Worktrees ({n})',
+      'worktree.main': 'main',
+      'worktree.detached': 'detached',
+      'worktree.dirty': '{n} uncommitted',
+      'worktree.clean': 'clean',
+      'worktree.unknown': 'status unknown',
+      'worktree.locked': 'locked',
+      'worktree.prunable': 'prunable',
+      'worktree.merged': 'merged · reclaimable',
+      'worktree.missing': 'directory missing',
+      'worktree.noSessions': 'no DSH Session',
+      'worktree.more': 'Showing {shown} of {total} worktrees',
       'card.noRepo': 'Not a Git repository',
       'card.noRepoHint': 'No Git repository in this directory.',
       'card.parentRepo': 'Inside repository {path} (not counted here)',
@@ -161,6 +211,56 @@ window.__ModuleLoader__.load({
       'section.projects': '项目',
       'section.activity': '最近提交',
       'section.activityCount': '共 {n} 个',
+      'section.attention': '需要跟进',
+      'section.attentionCount': '{n} 项',
+      'section.agentWork': 'Agent 工作账本',
+      'section.agentWorkCount': '{sessions} 个会话 · {files} 个有归属的文件',
+      'attention.severity.high': '优先',
+      'attention.severity.medium': '留意',
+      'attention.severity.low': '可选',
+      'attention.reason.agentDirty': '{files} 个未提交文件仍连着 {sessions} 个会话的改动',
+      'attention.reason.agentDirtyDays': '{files} 个未提交文件仍连着 {sessions} 个会话的改动 · 最早的已放 {days} 天',
+      'attention.reason.dirty': '{files} 个未提交改动已放了 {days} 天',
+      'attention.reason.unpushed': '{count} 个提交已 {days} 天未推送',
+      'attention.reason.noUpstream': '分支 {branch} 没有设置上游',
+      'attention.next.agentDirty': '打开对应会话确认改动，再提交或清理。',
+      'attention.next.dirty': '查看改动文件，提交或清理。',
+      'attention.next.unpushed': '检查后推送，或确认这些提交只留在本地。',
+      'attention.next.noUpstream': '设置上游分支，或确认这个仓库只在本地使用。',
+      'attention.openSession': '打开会话',
+      'attention.snooze': '稍后提醒（1 天）',
+      'attention.resolve': '已处理',
+      'attention.working': '正在保存…',
+      'attention.muted': '{snoozed} 项稍后提醒 · {resolved} 项已处理',
+      'attention.restoreAll': '恢复静默项（{n}）',
+      'attention.showProject': '定位项目',
+      'ledger.subtitle': '当前仍未提交、能归属到 DSH 会话的文件，以及每条归属的证据来源。',
+      'ledger.files': '{n} 个文件',
+      'ledger.openSession': '打开会话',
+      'ledger.untitled': '未命名会话',
+      'ledger.last': '最近改动 {when}',
+      'ledger.moreFiles': '这个会话另有 {n} 个文件',
+      'ledger.unattributed': '另有 {n} 个未提交文件没有会话归属（可能由 DSH 之外或其它工具改动）。',
+      'ledger.evidence': '证据',
+      'ledger.inferred': '推断',
+      'ledger.recorded': '已记录',
+      'ledger.source.log': '文件工具日志',
+      'ledger.source.turn': '会话改动快照',
+      'ledger.source.window': '时间窗推断',
+      'ledger.source.live': '活跃会话',
+      'worktree.count': '{n} 个 worktree',
+      'worktree.title': 'Worktrees（{n}）',
+      'worktree.main': '主检出',
+      'worktree.detached': '分离头指针',
+      'worktree.dirty': '{n} 处未提交',
+      'worktree.clean': '干净',
+      'worktree.unknown': '状态未知',
+      'worktree.locked': '已锁定',
+      'worktree.prunable': '可清理',
+      'worktree.merged': '已合并 · 可回收',
+      'worktree.missing': '目录已不存在',
+      'worktree.noSessions': '没有 DSH 会话',
+      'worktree.more': '仅显示 {shown} / {total} 个 worktree',
       'card.noRepo': '非 Git 仓库',
       'card.noRepoHint': '这个目录下没有 Git 仓库。',
       'card.parentRepo': '位于仓库 {path} 内（未计入统计）',
@@ -532,6 +632,82 @@ window.__ModuleLoader__.load({
 
 /* ---- 陈旧信号 ---- */
 .ga-chip-stale { color: var(--ga-warn-ink); background: var(--ga-warn-wash); }
+.ga-chip-ok { color: var(--ga-ok-ink); background: color-mix(in srgb, var(--ga-ok) 14%, transparent); }
+
+/* ---- 需要跟进 ---- */
+.ga-attention { display: flex; flex-direction: column; gap: 8px; }
+.ga-attention-item {
+  display: flex; flex-direction: column; gap: 7px; min-width: 0; padding: 12px 14px;
+  border: 1px solid var(--ga-card-stroke); border-left: 3px solid var(--ga-warn);
+  border-radius: var(--ga-radius); background: var(--ga-card-fill);
+}
+.ga-attention-item[data-severity="medium"] { border-left-color: var(--ga-accent); }
+.ga-attention-item[data-severity="low"] { border-left-color: var(--ga-faint); }
+.ga-attention-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.ga-attention-severity {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 999px;
+  font-size: var(--ga-fs-meta); font-weight: 600; white-space: nowrap;
+  color: var(--ga-warn-ink); background: var(--ga-warn-wash);
+}
+.ga-attention-item[data-severity="medium"] .ga-attention-severity {
+  color: var(--ga-accent-ink); background: var(--ga-accent-wash);
+}
+.ga-attention-item[data-severity="low"] .ga-attention-severity {
+  color: var(--ga-text-2); background: var(--ga-inset);
+}
+.ga-attention-project {
+  padding: 0; border: 0; background: none; cursor: pointer; font: inherit;
+  font-size: var(--ga-fs-body); font-weight: 500; color: var(--ga-text);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ga-attention-project:hover { text-decoration: underline; }
+.ga-attention-project:focus-visible { outline: 2px solid var(--ga-accent); outline-offset: 2px; border-radius: 4px; }
+.ga-attention-repo { font-family: var(--ga-mono); font-size: var(--ga-fs-meta); color: var(--ga-text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ga-attention-reason { font-size: var(--ga-fs-secondary); color: var(--ga-text); overflow-wrap: anywhere; }
+.ga-attention-next { font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
+.ga-attention-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ga-attention-sessions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+.ga-attention-session {
+  display: inline-flex; align-items: center; max-width: 240px; height: 22px; padding: 0 7px;
+  border: 0; border-radius: 6px; background: var(--ga-accent-wash); color: var(--ga-accent-ink);
+  font: inherit; font-size: var(--ga-fs-meta); cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ga-attention-session:hover { text-decoration: underline; }
+.ga-attention-session:focus-visible { outline: 2px solid var(--ga-accent); outline-offset: 1px; }
+.ga-attention-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ga-btn-sm { height: 26px; padding: 0 9px; font-size: var(--ga-fs-meta); }
+.ga-attention-muted { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
+.ga-attention-muted .ga-link-btn { margin-left: auto; }
+
+/* ---- Agent 工作账本 ---- */
+.ga-ledger {
+  display: flex; flex-direction: column; gap: 0; padding: 4px 14px;
+  border: 1px solid var(--ga-card-stroke); border-radius: var(--ga-radius); background: var(--ga-card-fill);
+}
+.ga-ledger-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 0; min-width: 0; }
+.ga-ledger-row + .ga-ledger-row { border-top: 1px solid var(--ga-border); }
+.ga-ledger-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.ga-ledger-title { font-size: var(--ga-fs-secondary); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.ga-ledger-meta { font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
+.ga-ledger-head .ga-link-btn { margin-left: auto; flex: none; }
+.ga-ledger-files { display: flex; flex-direction: column; gap: 2px; }
+.ga-ledger-file { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: baseline; font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
+.ga-ledger-filepath { font-family: var(--ga-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ga-ledger-source { color: var(--ga-text-3); white-space: nowrap; }
+.ga-ledger-note { padding: 8px 0 10px; border-top: 1px solid var(--ga-border); font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
+.ga-source-badge { color: var(--ga-text-3); font-family: var(--ga-mono); }
+
+/* ---- Worktrees ---- */
+.ga-worktrees { display: flex; flex-direction: column; gap: 5px; }
+.ga-worktree {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 7px 9px;
+  border-radius: var(--ga-radius-sm); background: var(--ga-inset);
+}
+.ga-worktree-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.ga-worktree-path { font-family: var(--ga-mono); font-size: var(--ga-fs-meta); color: var(--ga-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ga-worktree-sessions { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+.ga-worktree-sessions .ga-session-text { font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
 
 /* ---- 提交 diff ---- */
 .ga-diff { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
@@ -755,9 +931,12 @@ window.__ModuleLoader__.load({
       return payload
     }
 
-    /** 周报 / 晨报的 Markdown 文本。 */
-    async function fetchDigest(days, language, signal) {
-      const query = `?days=${encodeURIComponent(String(days))}&lang=${encodeURIComponent(language)}`
+    /** 周报 / 晨报的 Markdown 文本；`baseline` 让「自上次查看以来」对齐本次打开看板的基准。 */
+    async function fetchDigest(days, language, baseline, signal) {
+      const since = typeof baseline === 'string' && baseline !== ''
+        ? `&since=${encodeURIComponent(baseline)}`
+        : ''
+      const query = `?days=${encodeURIComponent(String(days))}&lang=${encodeURIComponent(language)}${since}`
       const response = await fetch(`${API_BASE}/digest${query}`, {
         method: 'GET',
         credentials: 'same-origin',
@@ -849,6 +1028,35 @@ window.__ModuleLoader__.load({
       let response
       try {
         response = await fetch(`${API_BASE}/hidden?days=${encodeURIComponent(String(days))}`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { accept: 'application/json', 'content-type': 'application/json' },
+          body: JSON.stringify(id === undefined ? { action } : { action, id }),
+        })
+      } catch {
+        throw new Error(translate('error.network'))
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw new Error(translate('error.unauthorized'))
+      }
+      let payload
+      try {
+        payload = await response.json()
+      } catch {
+        throw new Error(`HTTP ${response.status}`)
+      }
+      if (response.ok !== true || payload?.ok === false) {
+        throw new Error(payload?.error?.message ?? `HTTP ${response.status}`)
+      }
+      return payload.board
+    }
+
+    /** 提交一次待跟进条目的「稍后 / 已处理 / 恢复」；返回服务器重算后的看板。 */
+    async function postAttention(days, action, id) {
+      let response
+      try {
+        response = await fetch(`${API_BASE}/attention?days=${encodeURIComponent(String(days))}`, {
           method: 'POST',
           credentials: 'same-origin',
           cache: 'no-store',
@@ -991,6 +1199,13 @@ window.__ModuleLoader__.load({
             : `${branchLabel} → ${repo.upstream}`,
         }, branchLabel))
       }
+      const worktreeCount = Number.isFinite(repo.worktreeTotal)
+        ? repo.worktreeTotal
+        : (Array.isArray(repo.worktrees) ? repo.worktrees.length : 0)
+      if (worktreeCount > 1) {
+        chips.push(h(Chip, { key: 'worktrees' },
+          translate('worktree.count', { n: worktreeCount })))
+      }
       if (repo.dirty.total > 0) {
         chips.push(h(Chip, { key: 'dirty', tone: 'warn' }, translate('card.dirty', { n: repo.dirty.total })))
       }
@@ -1098,6 +1313,8 @@ window.__ModuleLoader__.load({
 
         h(Sparkline, { series: repo.daily, days }),
 
+        h(WorktreeList, { repo, onOpenSession }),
+
         commits.length === 0
           ? h('div', { className: 'ga-note' }, translate('card.noCommits', { days }))
           : null,
@@ -1120,7 +1337,7 @@ window.__ModuleLoader__.load({
       const isRepo = repos.length > 0
       const singleRepo = repos.length === 1
 
-      return h('article', { className: 'ga-card' },
+      return h('article', { id: `ga-project-${project.id}`, className: 'ga-card' },
         h('div', { className: 'ga-card-titleblock' },
           h('div', { className: 'ga-card-head' },
             h('span', { className: 'ga-name', title: project.title }, project.title),
@@ -1529,6 +1746,308 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** 把会话显示成短标签；没有标题的旧会话回退到 id 尾号。 */
+    function sessionDisplayName(session) {
+      const title = typeof session?.title === 'string' ? session.title.trim() : ''
+      if (title !== '') return title
+      return typeof session?.id === 'string' ? session.id.slice(-6) : ''
+    }
+
+    /** 一组可点击的会话标签（打开对应的 DSH 会话）。 */
+    function SessionLinks({ sessions, onOpenSession, className }) {
+      const list = Array.isArray(sessions) ? sessions : []
+      if (list.length === 0) return null
+      return h('div', { className: className ?? 'ga-attention-sessions' }, list.map(session => {
+        const label = sessionDisplayName(session)
+        const title = session.lastAt === null || session.lastAt === undefined
+          ? label
+          : `${label} · ${stampLabel(session.lastAt)}`
+        if (typeof onOpenSession === 'function') {
+          return h('button', {
+            key: session.id,
+            type: 'button',
+            className: 'ga-attention-session',
+            title,
+            onClick: () => onOpenSession(session.id),
+          }, label)
+        }
+        return h('span', { key: session.id, className: 'ga-attention-repo', title }, label)
+      }))
+    }
+
+    const ATTENTION_KIND_KEYS = {
+      'agent-dirty': 'agentDirty',
+      dirty: 'dirty',
+      unpushed: 'unpushed',
+      'no-upstream': 'noUpstream',
+    }
+
+    /** 一条待跟进项的中文/英文原因文案。 */
+    function attentionReason(item) {
+      const kindKey = ATTENTION_KIND_KEYS[item.kind] ?? 'dirty'
+      const key = item.kind === 'agent-dirty' && item.days > 0
+        ? 'attention.reason.agentDirtyDays'
+        : `attention.reason.${kindKey}`
+      return translate(key, {
+        files: item.files ?? 0,
+        sessions: item.sessions?.length ?? 0,
+        count: item.count ?? 0,
+        days: item.days ?? 0,
+        branch: item.branch || translate('card.detached'),
+      })
+    }
+
+    function attentionNext(item) {
+      const kindKey = ATTENTION_KIND_KEYS[item.kind]
+      return kindKey === undefined ? '' : translate(`attention.next.${kindKey}`)
+    }
+
+    /**
+     * 顶部「需要跟进」区：只列真正需要动作的仓库，每条说明原因与下一步。
+     * 「稍后提醒」默认 24 小时；「已处理」在当前问题签名不变时不再出现。
+     */
+    function AttentionSection({
+      attention, busyId, onSnooze, onResolve, onRestoreAll, onOpenSession, onFocusProject,
+    }) {
+      const items = Array.isArray(attention?.items) ? attention.items : []
+      const counts = attention?.counts ?? { active: items.length, snoozed: 0, resolved: 0 }
+      const snoozed = counts.snoozed ?? 0
+      const resolved = counts.resolved ?? 0
+      const muted = snoozed + resolved
+      if (items.length === 0 && muted === 0) return null
+      const busy = busyId !== null && busyId !== undefined
+      return h('section', { className: 'ga-section' },
+        h('div', { className: 'ga-section-head' },
+          h('h2', { className: 'ga-section-title' }, translate('section.attention')),
+          h('span', { className: 'ga-section-count' },
+            translate('section.attentionCount', { n: items.length })),
+          muted > 0
+            ? h('span', { className: 'ga-section-tools' },
+              h('button', {
+                type: 'button',
+                className: 'ga-link-btn',
+                disabled: busy,
+                onClick: onRestoreAll,
+              }, translate('attention.restoreAll', { n: muted })))
+            : null,
+        ),
+        items.length === 0
+          ? h('div', { className: 'ga-attention-muted' },
+            translate('attention.muted', { snoozed, resolved }))
+          : h('div', { className: 'ga-attention' }, items.map(item => {
+            const sessions = Array.isArray(item.sessions) ? item.sessions : []
+            const branchLabel = item.branch !== ''
+              ? item.branch
+              : (item.detached === true ? translate('card.detached') : '')
+            const itemBusy = busyId === item.id
+            return h('article', {
+              key: item.id,
+              className: 'ga-attention-item',
+              'data-severity': item.severity ?? 'medium',
+            },
+            h('div', { className: 'ga-attention-head' },
+              h('span', { className: 'ga-attention-severity' },
+                translate(`attention.severity.${item.severity ?? 'medium'}`)),
+              h('button', {
+                type: 'button',
+                className: 'ga-attention-project',
+                title: translate('attention.showProject'),
+                onClick: () => {
+                  if (typeof onFocusProject === 'function') onFocusProject(item.projectId)
+                },
+              }, item.projectTitle),
+              h('span', { className: 'ga-attention-repo', title: item.repoPath ?? item.repoRoot },
+                item.repoName),
+              branchLabel === '' ? null : h(Chip, {
+                tone: 'accent',
+                className: 'ga-chip-branch',
+              }, branchLabel),
+            ),
+            h('div', { className: 'ga-attention-reason' }, attentionReason(item)),
+            h('div', { className: 'ga-attention-next' }, attentionNext(item)),
+            h('div', { className: 'ga-attention-foot' },
+              sessions.length === 0
+                ? null
+                : h(SessionLinks, { sessions, onOpenSession }),
+              h('div', { className: 'ga-attention-tools' },
+                h('button', {
+                  type: 'button',
+                  className: 'ga-btn ga-btn-sm',
+                  disabled: busy,
+                  onClick: () => { if (typeof onSnooze === 'function') onSnooze(item.id) },
+                }, itemBusy ? translate('attention.working') : translate('attention.snooze')),
+                h('button', {
+                  type: 'button',
+                  className: 'ga-btn ga-btn-sm',
+                  disabled: busy,
+                  onClick: () => { if (typeof onResolve === 'function') onResolve(item.id) },
+                }, translate('attention.resolve')),
+              ),
+            ))
+          })),
+      )
+    }
+
+    const LEDGER_SOURCE_KEYS = {
+      log: 'ledger.source.log',
+      turn: 'ledger.source.turn',
+      window: 'ledger.source.window',
+      live: 'ledger.source.live',
+    }
+
+    function ledgerSourceLabel(source) {
+      const key = LEDGER_SOURCE_KEYS[source]
+      return key === undefined ? String(source ?? '') : translate(key)
+    }
+
+    /**
+     * Agent 工作账本：把当前仍未提交、能归属到 DSH 会话的文件按会话汇总，
+     * 展示证据来源、置信标签与最后改动时间，并可直接跳到对应会话。
+     */
+    function AgentWorkLedger({ agentWork, onOpenSession, nowMs }) {
+      const sessions = Array.isArray(agentWork?.sessions) ? agentWork.sessions : []
+      const totals = agentWork?.totals ?? {}
+      const unattributed = totals.unattributedFiles ?? 0
+      if (sessions.length === 0 && unattributed === 0) return null
+      const attributedFiles = totals.files ?? sessions.reduce((sum, item) => sum + (item.files?.length ?? 0), 0)
+      return h('section', { className: 'ga-section' },
+        h('div', { className: 'ga-section-head' },
+          h('h2', { className: 'ga-section-title' }, translate('section.agentWork')),
+          h('span', { className: 'ga-section-count' },
+            translate('section.agentWorkCount', {
+              sessions: sessions.length,
+              files: attributedFiles,
+            })),
+        ),
+        h('div', { className: 'ga-ledger' },
+          h('div', { className: 'ga-note' }, translate('ledger.subtitle')),
+          sessions.map(session => {
+            const files = Array.isArray(session.files) ? session.files : []
+            const shown = files.slice(0, 6)
+            const hiddenFiles = files.length - shown.length
+            const title = typeof session.title === 'string' && session.title.trim() !== ''
+              ? session.title.trim()
+              : translate('ledger.untitled')
+            const sources = (session.sources ?? []).map(ledgerSourceLabel).join(' / ')
+            const metaParts = [translate('ledger.files', { n: files.length })]
+            if (Number.isFinite(session.lastAt)) {
+              metaParts.push(translate('ledger.last', {
+                when: relativeTime(new Date(session.lastAt).toISOString(), nowMs),
+              }))
+            }
+            const recorded = session.confidence !== 'inferred'
+            return h('div', { key: session.sessionId, className: 'ga-ledger-row' },
+              h('div', { className: 'ga-ledger-head' },
+                h('span', { className: 'ga-ledger-title', title }, title),
+                h(Chip, {
+                  tone: recorded ? 'accent' : undefined,
+                  className: recorded ? undefined : 'ga-chip-warn',
+                }, translate(recorded ? 'ledger.recorded' : 'ledger.inferred')),
+                h('span', { className: 'ga-ledger-meta' }, metaParts.join(' · ')),
+                sources === ''
+                  ? null
+                  : h('span', { className: 'ga-source-badge' },
+                    `${translate('ledger.evidence')}: ${sources}`),
+                typeof onOpenSession === 'function'
+                  ? h('button', {
+                    type: 'button',
+                    className: 'ga-link-btn',
+                    onClick: () => onOpenSession(session.sessionId),
+                  }, translate('ledger.openSession'))
+                  : null,
+              ),
+              h('div', { className: 'ga-ledger-files' }, shown.map((file, index) => h('div', {
+                key: `${file.repoRoot}:${file.path}:${index}`,
+                className: 'ga-ledger-file',
+                title: `${file.projectTitle} · ${file.repoName}/${file.path}`,
+              },
+              h('span', { className: 'ga-ledger-filepath' },
+                `${file.projectTitle} · ${file.repoName}/${file.path}`),
+              h('span', { className: 'ga-ledger-source' }, ledgerSourceLabel(file.source)),
+              ))),
+              hiddenFiles > 0
+                ? h('div', { className: 'ga-note' },
+                  translate('ledger.moreFiles', { n: hiddenFiles }))
+                : null,
+            )
+          }),
+          unattributed > 0
+            ? h('div', { className: 'ga-ledger-note' },
+              translate('ledger.unattributed', { n: unattributed }))
+            : null,
+        ),
+      )
+    }
+
+    /**
+     * 多 worktree 仓库的只读视图：分支/detached、是否已合并可回收、锁定/可清理、
+     * dirty 数与所属 DSH 会话。只有一个干净的 main worktree 时保持安静不渲染。
+     */
+    function WorktreeList({ repo, onOpenSession }) {
+      const worktrees = Array.isArray(repo?.worktrees) ? repo.worktrees : []
+      if (worktrees.length === 0) return null
+      if (worktrees.length <= 1 && worktrees.every(item => item.prunable !== true)) return null
+      const ordered = [...worktrees].sort((left, right) => Number(right.main === true) - Number(left.main === true))
+      const total = Number.isFinite(repo.worktreeTotal) ? repo.worktreeTotal : worktrees.length
+      return h('div', { className: 'ga-worktrees' },
+        h('div', { className: 'ga-subhead' }, translate('worktree.title', { n: total })),
+        ordered.map(worktree => {
+          const sessions = Array.isArray(worktree.sessions) ? worktree.sessions : []
+          const branchLabel = worktree.branch !== ''
+            ? worktree.branch
+            : (worktree.detached === true ? translate('worktree.detached') : '')
+          const chips = []
+          if (worktree.main === true) chips.push(h(Chip, { key: 'main' }, translate('worktree.main')))
+          if (branchLabel !== '') {
+            chips.push(h(Chip, { key: 'branch', tone: 'accent', className: 'ga-chip-branch' }, branchLabel))
+          }
+          chips.push(h(Chip, {
+            key: 'dirty',
+            tone: worktree.dirtyKnown === false || worktree.dirty?.total > 0 ? 'warn' : undefined,
+            className: worktree.dirtyKnown === false || worktree.dirty?.total > 0
+              ? undefined
+              : 'ga-chip-ok',
+          }, worktree.dirtyKnown === false
+            ? translate('worktree.unknown')
+            : worktree.dirty?.total > 0
+              ? translate('worktree.dirty', { n: worktree.dirty.total })
+              : translate('worktree.clean')))
+          if (worktree.reclaimable === true) {
+            chips.push(h(Chip, { key: 'reclaimable', className: 'ga-chip-ok' },
+              translate('worktree.merged')))
+          }
+          if (worktree.locked === true) {
+            chips.push(h(Chip, { key: 'locked', tone: 'warn' }, translate('worktree.locked')))
+          }
+          if (worktree.prunable === true) {
+            chips.push(h(Chip, { key: 'prunable', tone: 'warn' }, translate('worktree.prunable')))
+          }
+          if (worktree.exists !== true) {
+            chips.push(h(Chip, { key: 'missing', tone: 'warn' }, translate('worktree.missing')))
+          }
+          if (worktree.shortHead !== '') {
+            chips.push(h('span', { key: 'sha', className: 'ga-sha ga-note' }, worktree.shortHead))
+          }
+          return h('div', { key: worktree.path, className: 'ga-worktree' },
+            h('div', { className: 'ga-worktree-head' }, chips),
+            h('div', { className: 'ga-worktree-path', title: worktree.path }, worktree.path),
+            sessions.length > 0
+              ? h(SessionLinks, {
+                sessions,
+                onOpenSession,
+                className: 'ga-worktree-sessions',
+              })
+              : h('div', { className: 'ga-worktree-sessions' },
+                h('span', { className: 'ga-session-text' }, translate('worktree.noSessions'))),
+          )
+        }),
+        total > worktrees.length
+          ? h('div', { className: 'ga-note' },
+            translate('worktree.more', { shown: worktrees.length, total }))
+          : null,
+      )
+    }
+
     /** diff 里的一行：加号/减号用符号标出来，屏幕阅读器也能分辨。 */
     function DiffLine({ line }) {
       const mark = line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : line.kind === 'hunk' ? '@' : ' '
@@ -1670,6 +2189,7 @@ window.__ModuleLoader__.load({
       const [updatedAt, setUpdatedAt] = useState(null)
       const [hiddenOpen, setHiddenOpen] = useState(false)
       const [busy, setBusy] = useState(false)
+      const [attentionBusy, setAttentionBusy] = useState(null)
       const [nowMs, setNowMs] = useState(() => Date.now())
       const [tick, setTick] = useState(0)
       // 增量横幅只在「本次打开」的第一次加载时确定，后续轮询/切窗口不覆盖它，
@@ -1703,13 +2223,44 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /** 待跟进条目：稍后提醒 / 已处理 / 恢复静默项。服务器返回重新算好的看板。 */
+      const applyAttention = async (action, id) => {
+        if (attentionBusy !== null) return
+        setAttentionBusy(id ?? 'all')
+        try {
+          const board = await postAttention(days, action, id)
+          payloadRef.current = board
+          setPayload(board)
+          setError(null)
+          setUpdatedAt(Date.now())
+          setNowMs(Date.now())
+          setPhase('idle')
+        } catch (caught) {
+          setError(caught instanceof Error ? caught.message : String(caught))
+        } finally {
+          setAttentionBusy(null)
+        }
+      }
+
+      /** 从待跟进条目跳到下面的项目卡片。 */
+      const focusProject = projectId => {
+        if (typeof document === 'undefined') return
+        const node = document.getElementById(`ga-project-${projectId}`)
+        if (node !== null && typeof node.scrollIntoView === 'function') {
+          node.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
+      }
+
       /** 生成当前窗口的 Markdown 摘要并复制到剪贴板。 */
       const copyDigest = async () => {
         if (digestState === 'busy') return
         setDigestState('busy')
         try {
           const language = isChineseBrowser() ? 'zh' : 'en'
-          const markdown = await fetchDigest(days, language)
+          const baseline = since !== null && since !== undefined && typeof since.at === 'string'
+            ? since.at
+            : undefined
+          const markdown = await fetchDigest(days, language, baseline)
           await navigator.clipboard.writeText(markdown)
           setDigestState('copied')
         } catch {
@@ -1904,6 +2455,22 @@ window.__ModuleLoader__.load({
               onDismiss: () => setSinceDismissed(true),
             })
             : null,
+          h(AttentionSection, {
+            key: 'attention',
+            attention: payload.attention,
+            busyId: attentionBusy,
+            onSnooze: id => { void applyAttention('snooze', id) },
+            onResolve: id => { void applyAttention('resolve', id) },
+            onRestoreAll: () => { void applyAttention('clearAll') },
+            onOpenSession: typeof openSession === 'function' ? openSession : undefined,
+            onFocusProject: focusProject,
+          }),
+          h(AgentWorkLedger, {
+            key: 'agent-work',
+            agentWork: payload.agentWork,
+            onOpenSession: typeof openSession === 'function' ? openSession : undefined,
+            nowMs,
+          }),
           h('section', { key: 'projects', className: 'ga-section' },
             h('div', { className: 'ga-section-head' },
               h('h2', { className: 'ga-section-title' }, translate('section.projects')),

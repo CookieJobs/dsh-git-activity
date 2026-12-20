@@ -15,13 +15,13 @@ commit (see step 3).
 ## 2. Publish the commit
 
 ```sh
-npm run check          # syntax, manifest wiring, locales, market index consistency
+npm run check && npm test   # static checks + unit/fixture/client/route tests
 git commit -am "release: 0.2.0"
 git push origin main
 git tag -a v0.2.0 -m "dsh-git-activity 0.2.0" && git push origin v0.2.0
 ```
 
-The CI workflow runs the same check on Node 22 and 24 for every push and pull request.
+The CI workflow runs the same checks and tests on Node 22 and 24 for every push and pull request.
 
 ## 3. Update the plugin-market index
 
@@ -157,6 +157,7 @@ logged anything on the Host.
 
 ```sh
 npm run check                        # repo checks: syntax, manifest, locales, market index
+npm test                             # Node built-in tests: unit, temp Git repo, client smoke, routes
 npm run check:dsh                    # against the installed DSH: version + extension points
 npm run check:dsh -- --url http://127.0.0.1:PORT   # + live route probe
 ```

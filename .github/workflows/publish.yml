@@ -40,7 +40,7 @@ jobs:
         run: npm install -g 'npm@^11.5.1' && npm --version
 
       - name: Run repository checks
-        run: npm run check
+        run: npm test && npm run check
 
       # No NODE_AUTH_TOKEN and no registry-url: with a configured trusted
       # publisher npm detects the GitHub OIDC environment and exchanges it.

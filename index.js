@@ -20,11 +20,12 @@
  */
 
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 /** 浏览器半身请求的路由前缀。 */
 const ROUTE_PREFIX = '/git-activity/api'
@@ -59,6 +60,7 @@ const DEFAULTS = {
   staleUnpushedDays: 3,
   maxDiffLines: 400,
   maxDiffFiles: 30,
+  maxWorktrees: 8,
   morningBrief: null,
   backfillSessions: 150,
   backfillDays: 90,
@@ -66,6 +68,8 @@ const DEFAULTS = {
 
 /** 晨报任务的固定标题：用它认出「这个任务是我们建的」，避免重复创建。 */
 const MORNING_BRIEF_TITLE = 'dsh-git-activity · morning brief'
+/** 「稍后提醒」的默认时长。 */
+const ATTENTION_SNOOZE_MS = 24 * 3_600_000
 
 /**
  * 归一化 `morningBrief` 配置。
@@ -164,11 +168,42 @@ function attributionStateFile() {
   return join(stateDirectory(), 'attribution.json')
 }
 
+function attentionStateFile() {
+  return join(stateDirectory(), 'attention.json')
+}
+
 /** 归属表保留多久（天）与最多多少条，防止无限增长。 */
 const ATTRIBUTION_MAX_AGE_DAYS = 90
 const ATTRIBUTION_MAX_ENTRIES = 8000
 /** 保留多少个回合时间窗（用于回溯 bash 改动）。 */
 const ATTRIBUTION_MAX_WINDOWS = 2000
+
+/**
+ * 一条归属记录的路径是否还有可能命中当前工作区。
+ *
+ * - 文件还在，或它的直接父目录还在：保留（后者覆盖单个文件被删的情况）。
+ * - 整个目录被删/挪走：只有最近的已存在祖先仍在一个 Git 仓库里才保留 —— 否则
+ *   例如「项目整体挪走」留下的旧绝对路径再也不会命中。反过来，仓库里一个目录
+ *   被整目录删除时，git status 仍会列出里面的文件，这些归属还要留着。
+ * @param {string} path 归属记录里的绝对路径。
+ */
+function attributionParentExists(path) {
+  try {
+    if (existsSync(path)) return true
+    const parent = dirname(path)
+    if (existsSync(parent)) return true
+    let probe = parent
+    for (let step = 0; step < 64; step += 1) {
+      if (existsSync(join(probe, '.git'))) return true
+      const up = dirname(probe)
+      if (up === probe) return false
+      probe = up
+    }
+    return false
+  } catch {
+    return false
+  }
+}
 
 /**
  * 会写文件的工具，以及从参数里取路径的方式。
@@ -227,6 +262,7 @@ function readAttributionState() {
   const entries = new Map()
   const sessions = new Map()
   const windows = []
+  let pruned = 0
   try {
     const parsed = JSON.parse(readFileSync(attributionStateFile(), 'utf8'))
     const cutoff = Date.now() - ATTRIBUTION_MAX_AGE_DAYS * 86_400_000
@@ -236,6 +272,10 @@ function readAttributionState() {
         if (value === null || typeof value !== 'object') continue
         if (typeof value.sessionId !== 'string' || !Number.isFinite(value.at)) continue
         if (value.at < cutoff) continue
+        if (!attributionParentExists(path)) {
+          pruned += 1
+          continue
+        }
         entries.set(path, {
           sessionId: value.sessionId,
           title: typeof value.title === 'string' ? value.title : '',
@@ -272,7 +312,7 @@ function readAttributionState() {
   } catch {
     // 文件缺失或损坏都当作没有记录：这是增强信息，不值得报错。
   }
-  return { entries, sessions, windows }
+  return { entries, sessions, windows, pruned }
 }
 
 /** 原子写归属状态；条目与回合窗口超过上限时保留最新的那些。 */
@@ -296,6 +336,52 @@ function writeAttributionState(state) {
   const temporary = `${file}.${process.pid}.tmp`
   writeFileSync(temporary, JSON.stringify(payload), 'utf8')
   renameSync(temporary, file)
+}
+
+/**
+ * 读「稍后提醒 / 已处理」状态。
+ *
+ * `items[id]` 可以有：
+ * - `snoozeUntil`：毫秒时间戳，到期后重新出现；
+ * - `doneSignature`：当时的问题指纹，只有问题本身变了才重新出现。
+ * 指纹变化（文件集合变了、又多了未推提交、分支/HEAD 变了）会让已处理的条目自动回来。
+ * @returns {{ version: number, items: Record<string, { snoozeUntil?: number, doneSignature?: string }> }}
+ */
+function readAttentionState() {
+  const items = {}
+  try {
+    const parsed = JSON.parse(readFileSync(attentionStateFile(), 'utf8'))
+    const raw = parsed?.items
+    if (raw !== null && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [id, value] of Object.entries(raw)) {
+        if (id === '' || value === null || typeof value !== 'object') continue
+        const item = {}
+        if (Number.isFinite(value.snoozeUntil)) item.snoozeUntil = value.snoozeUntil
+        if (typeof value.doneSignature === 'string' && value.doneSignature !== '') {
+          item.doneSignature = value.doneSignature
+        }
+        if (item.snoozeUntil !== undefined || item.doneSignature !== undefined) items[id] = item
+      }
+    }
+  } catch {
+    // 缺失/损坏状态等同于没有稍后或已处理的条目。
+  }
+  return { version: 1, items }
+}
+
+/** 原子写「稍后提醒 / 已处理」状态。 */
+function writeAttentionState(state) {
+  const directory = stateDirectory()
+  mkdirSync(directory, { recursive: true })
+  const file = attentionStateFile()
+  const temporary = `${file}.${process.pid}.tmp`
+  writeFileSync(temporary, JSON.stringify({ version: 1, items: state.items ?? {} }, null, 2), 'utf8')
+  renameSync(temporary, file)
+}
+
+/** 用于问题指纹的稳定短哈希（只做内容摘要，不做安全用途）。 */
+function shortSignature(value) {
+  return createHash('sha256').update(String(value)).digest('hex').slice(0, 20)
 }
 
 /**
@@ -706,6 +792,7 @@ function normalizeOptions(raw) {
     staleUnpushedDays: clampInt(source.staleUnpushedDays, DEFAULTS.staleUnpushedDays, 1, 3650),
     maxDiffLines: clampInt(source.maxDiffLines, DEFAULTS.maxDiffLines, 20, 5000),
     maxDiffFiles: clampInt(source.maxDiffFiles, DEFAULTS.maxDiffFiles, 1, 200),
+    maxWorktrees: clampInt(source.maxWorktrees, DEFAULTS.maxWorktrees, 1, 64),
     morningBrief: normalizeMorningBrief(source.morningBrief),
     backfillSessions: clampInt(source.backfillSessions, DEFAULTS.backfillSessions, 0, 2000),
     backfillDays: clampInt(source.backfillDays, DEFAULTS.backfillDays, 1, 3650),
@@ -783,7 +870,9 @@ function matchTurnWindow(windows, root, mtime) {
 function attachAttribution(dirty, root, attribution, windows) {
   // 没有直接归属也还有回合窗口可用，两者都空才真的没事可做。
   if (attribution.size === 0 && !(Array.isArray(windows) && windows.length > 0)) return
-  const entries = dirty.files ?? []
+  // `dirty.entries` 覆盖全部（上限内）改动文件，`dirty.files` 只留前 12 条给卡片。
+  // 两者共享同一批对象引用，所以给 entries 附上的会话也会出现在卡片里。
+  const entries = dirty.entries ?? dirty.files ?? []
   for (const file of entries) {
     const absolute = join(root, file.path.replace(/\/+$/, ''))
     // 归属按 realpath 存（git 报解析后的路径，工具参数可能是符号链接形式），两边都试。
@@ -830,7 +919,9 @@ function attachAttribution(dirty, root, attribution, windows) {
 
 /** 把 `git status --porcelain` 的输出折成计数与少量文件条目。 */
 function parseStatus(output) {
-  const dirty = { total: 0, staged: 0, unstaged: 0, untracked: 0, files: [], paths: [] }
+  const dirty = {
+    total: 0, staged: 0, unstaged: 0, untracked: 0, files: [], entries: [], paths: [],
+  }
   for (const line of String(output).split('\n')) {
     if (line.trim() === '') continue
     const index = line[0] ?? ' '
@@ -842,12 +933,17 @@ function parseStatus(output) {
       if (index !== ' ' && index !== '?') dirty.staged += 1
       if (worktree !== ' ' && worktree !== '?') dirty.unstaged += 1
     }
-    // 每类最多回传 12 条文件，卡片只展示前几条。
+    const entry = { code: untracked ? '??' : `${index}${worktree}`.trim(), path: line.slice(3) }
+    // 每类最多回传 12 条文件，卡片只展示前几条；entries 保存更多文件用于
+    // 会话归属、待跟进指纹与 Agent 工作账本，之后在 Host 侧删掉再返回。
     if (dirty.files.length < 12) {
-      dirty.files.push({ code: untracked ? '??' : `${index}${worktree}`.trim(), path: line.slice(3) })
+      dirty.files.push(entry)
     }
     // 统计改动「放了多久」时要用到全部路径；上限防止超大工作区把内存拖住。
-    if (dirty.paths.length < 200) dirty.paths.push(line.slice(3))
+    if (dirty.paths.length < 200) {
+      dirty.paths.push(line.slice(3))
+      dirty.entries.push(entry)
+    }
   }
   return dirty
 }
@@ -967,6 +1063,177 @@ function safeRealpath(target) {
 }
 
 /**
+ * 解析 `git worktree list --porcelain` 的块状输出。
+ * @param {string} output
+ * @returns {Array<object>}
+ */
+function parseWorktreeList(output) {
+  const list = []
+  let current = null
+  const flush = () => {
+    if (current !== null) list.push(current)
+    current = null
+  }
+  for (const raw of String(output).split('\n')) {
+    const line = raw.trimEnd()
+    if (line === '') {
+      flush()
+      continue
+    }
+    if (line.startsWith('worktree ')) {
+      flush()
+      current = {
+        path: line.slice('worktree '.length),
+        head: '',
+        branch: '',
+        detached: false,
+        bare: false,
+        locked: false,
+        lockedReason: '',
+        prunable: false,
+        prunableReason: '',
+      }
+      continue
+    }
+    if (current === null) continue
+    if (line.startsWith('HEAD ')) {
+      current.head = line.slice(5).trim()
+    } else if (line.startsWith('branch ')) {
+      const ref = line.slice(7).trim()
+      current.branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref
+    } else if (line === 'detached') {
+      current.detached = true
+    } else if (line === 'bare') {
+      current.bare = true
+    } else if (line === 'locked' || line.startsWith('locked ')) {
+      current.locked = true
+      current.lockedReason = line.slice(6).trim()
+    } else if (line === 'prunable' || line.startsWith('prunable ')) {
+      current.prunable = true
+      current.prunableReason = line.slice(8).trim()
+    }
+  }
+  flush()
+  return list
+}
+
+/** 把未提交文件上的会话归属折成 worktree 的会话摘要。 */
+function sessionsFromDirty(entries) {
+  const byId = new Map()
+  for (const file of entries ?? []) {
+    const session = file.session
+    if (session === null || session === undefined) continue
+    const previous = byId.get(session.id)
+    if (previous === undefined) {
+      byId.set(session.id, {
+        id: session.id,
+        title: session.title ?? '',
+        lastAt: Number.isFinite(session.at) ? session.at : null,
+        source: session.source ?? 'turn',
+        files: 1,
+      })
+    } else {
+      previous.files += 1
+      if (Number.isFinite(session.at) && (previous.lastAt === null || session.at > previous.lastAt)) {
+        previous.lastAt = session.at
+        previous.source = session.source ?? previous.source
+      }
+    }
+  }
+  return [...byId.values()].sort((left, right) => (right.lastAt ?? 0) - (left.lastAt ?? 0))
+}
+
+/**
+ * 只读地列出一个仓库的 worktree：路径、分支/detached、是否存在、锁定/可清理、
+ * 是否已合并进当前 HEAD、以及每个 worktree 自己的未提交文件数与相关会话。
+ *
+ * 主 worktree 复用本次已扫描好的 `repo.dirty`；linked worktree 才额外跑一次
+ * `git status`。最多检查 `options.maxWorktrees` 个，`total` 保留完整数量。
+ * @param {string} root 主仓库根。
+ * @param {object} repo `readRepo` 中间结果（branch/dirty 已就绪）。
+ * @param {object} options 归一化配置。
+ * @param {Map<string, object> | null} attribution 归属表。
+ * @param {Array<object> | null} windows 回合时间窗。
+ */
+async function readWorktrees(root, repo, options, attribution, windows) {
+  let listed
+  try {
+    listed = await runGit(root, ['worktree', 'list', '--porcelain'], options)
+  } catch {
+    return { entries: [], total: 0 }
+  }
+  if (!listed.ok) return { entries: [], total: 0 }
+  const parsed = parseWorktreeList(listed.stdout)
+  if (parsed.length === 0) return { entries: [], total: 0 }
+
+  const mergedResult = await runGit(
+    root, ['branch', '--merged', 'HEAD', '--format=%(refname:short)'], options,
+  )
+  const mergedBranches = new Set(
+    mergedResult.ok
+      ? mergedResult.stdout.split('\n').map(item => item.trim()).filter(Boolean)
+      : [],
+  )
+
+  const entries = []
+  for (const item of parsed.slice(0, Math.max(1, options.maxWorktrees))) {
+    const main = samePath(item.path, root)
+    const exists = main || existsSync(item.path)
+    const entry = {
+      path: item.path,
+      head: item.head,
+      shortHead: item.head === '' ? '' : item.head.slice(0, 7),
+      branch: item.branch,
+      detached: item.detached,
+      bare: item.bare,
+      main,
+      exists,
+      locked: item.locked,
+      lockedReason: item.lockedReason,
+      prunable: item.prunable,
+      prunableReason: item.prunableReason,
+      dirty: { total: 0 },
+      dirtyKnown: main,
+      sessions: [],
+      merged: false,
+      reclaimable: false,
+    }
+    let dirtyEntries = []
+    if (main) {
+      entry.dirty.total = repo.dirty.total
+      dirtyEntries = repo.dirty.entries ?? repo.dirty.files ?? []
+    } else if (exists && !item.bare) {
+      const status = await runGit(item.path, ['status', '--porcelain'], options)
+      if (status.ok) {
+        const dirty = parseStatus(status.stdout)
+        if (attribution !== null) attachAttribution(dirty, item.path, attribution, windows)
+        entry.dirty.total = dirty.total
+        entry.dirtyKnown = true
+        dirtyEntries = dirty.entries ?? dirty.files ?? []
+      }
+    }
+    entry.sessions = sessionsFromDirty(dirtyEntries).map(session => ({
+      id: session.id,
+      title: session.title,
+      lastAt: session.lastAt,
+      source: session.source,
+      files: session.files,
+    }))
+    entry.merged = !main && entry.branch !== '' && mergedBranches.has(entry.branch)
+    entry.reclaimable = entry.merged && !entry.locked && !entry.prunable && entry.exists
+      && !entry.bare && !entry.detached && entry.dirtyKnown && entry.dirty.total === 0
+    // 仅用于 Host 聚合（例如 Agent 工作账本），返回浏览器前删掉。
+    Object.defineProperty(entry, '_entries', {
+      value: dirtyEntries,
+      enumerable: false,
+      configurable: true,
+    })
+    entries.push(entry)
+  }
+  return { entries, total: parsed.length }
+}
+
+/**
  * 读一个仓库的看板数据。
  *
  * 空仓库（有分支但还没有任何提交）是正常状态：不报错、不回退成「读取失败」，
@@ -997,6 +1264,8 @@ async function readRepo(root, options) {
     daily: [],
     stale: null,
     sinceSeen: null,
+    worktrees: [],
+    worktreeTotal: 0,
     error: null,
   }
 
@@ -1097,6 +1366,9 @@ async function readRepo(root, options) {
   }
 
   repo.stale = computeStale(root, repo, options, Date.now())
+  const worktrees = await readWorktrees(root, repo, options, attribution, windows)
+  repo.worktrees = worktrees.entries
+  repo.worktreeTotal = worktrees.total
   delete repo.dirty.paths
   repo.error = problems.length > 0 ? problems.join('; ') : null
   return repo
@@ -1168,6 +1440,320 @@ function computeStale(root, repo, options, nowMs) {
   return stale
 }
 
+/**
+ * 把未提交文件上的会话归属汇成「Agent 工作账本」。
+ *
+ * 只包含当前仍未提交的文件：已提交或已消失的改动不进入账本。每条文件记录保留
+ * Host 的归属来源（log = 日志里的文件工具调用；turn = 实时事件/回合记录；
+ * window = 按文件修改时间落进会话回合窗的回溯），让界面如实展示证据强弱。
+ * @param {Array<object>} projects 可见项目。
+ */
+function collectAgentWork(projects) {
+  const bySession = new Map()
+  const projectIds = new Set()
+  const repoRoots = new Set()
+  let attributedFiles = 0
+  let totalDirty = 0
+
+  for (const project of projects) {
+    for (const repo of project.repos ?? []) {
+      totalDirty += repo.dirty?.total ?? 0
+      const entries = repo.dirty?.entries ?? repo.dirty?.files ?? []
+      for (const file of entries) {
+        const session = file.session
+        if (session === null || session === undefined) continue
+        attributedFiles += 1
+        projectIds.add(project.id)
+        repoRoots.add(repo.root)
+        let record = bySession.get(session.id)
+        if (record === undefined) {
+          record = {
+            sessionId: session.id,
+            title: typeof session.title === 'string' ? session.title : '',
+            lastAt: session.at,
+            sources: [],
+            files: [],
+          }
+          bySession.set(session.id, record)
+        }
+        if (typeof session.title === 'string' && session.title !== '' && record.title === '') {
+          record.title = session.title
+        }
+        if (Number.isFinite(session.at) && (!Number.isFinite(record.lastAt) || session.at > record.lastAt)) {
+          record.lastAt = session.at
+        }
+        const source = typeof session.source === 'string' ? session.source : 'turn'
+        if (!record.sources.includes(source)) record.sources.push(source)
+        record.files.push({
+          projectId: project.id,
+          projectTitle: project.title,
+          repoRoot: repo.root,
+          repoName: repo.name,
+          branch: repo.branch,
+          path: file.path,
+          code: file.code,
+          at: Number.isFinite(session.at) ? session.at : null,
+          source,
+        })
+      }
+    }
+  }
+
+  const sessions = [...bySession.values()]
+    .map(record => {
+      const projectTitles = [...new Set(record.files.map(file => file.projectTitle))]
+      const repoRootsForSession = [...new Set(record.files.map(file => file.repoRoot))]
+      const confidence = record.sources.every(source => source === 'window') ? 'inferred' : 'recorded'
+      return {
+        sessionId: record.sessionId,
+        title: record.title,
+        lastAt: Number.isFinite(record.lastAt) ? record.lastAt : null,
+        sources: record.sources,
+        confidence,
+        projects: projectTitles,
+        repos: repoRootsForSession,
+        files: record.files.sort((left, right) => left.path.localeCompare(right.path)),
+      }
+    })
+    .sort((left, right) => (right.lastAt ?? 0) - (left.lastAt ?? 0)
+      || left.sessionId.localeCompare(right.sessionId))
+
+  return {
+    sessions,
+    totals: {
+      sessions: sessions.length,
+      files: attributedFiles,
+      totalDirty,
+      unattributedFiles: Math.max(0, totalDirty - attributedFiles),
+      projects: projectIds.size,
+      repos: repoRoots.size,
+    },
+  }
+}
+
+/**
+ * 计算哪些项目现在真的需要人看一眼，并应用「稍后提醒 / 已处理」状态。
+ *
+ * 与普通陈旧信号的区别：
+ * - `no-commit` 不进入跟进列表：很久没提交本身不一定需要动作；
+ * - 未提交文件被 DSH 会话动过时升为优先的 `agent-dirty`，并附上可点开的会话；
+ * - 没有会话归属的长期未提交改动、长期未推提交、没有上游的分支单独列出。
+ *
+ * 每条有稳定 id 与 `signature`（问题本身的指纹）。`resolve` 记录指纹，之后同一
+ * 问题不重复提醒；问题内容变化（新文件、新未推提交、HEAD/分支变化等）会生成新指纹
+ * 让它重新出现。`snoozeUntil` 到期后重新出现。
+ * @param {Array<object>} projects 可见项目。
+ * @param {{ items?: Record<string, object> }} state 已保存的稍后/已处理状态。
+ * @param {number} nowMs 当前时间。
+ */
+function buildAttention(projects, state, nowMs) {
+  const saved = state !== null && typeof state === 'object' && state.items !== null
+    && typeof state.items === 'object' ? state.items : {}
+  const active = []
+  let snoozed = 0
+  let resolved = 0
+
+  const consider = item => {
+    const previous = saved[item.id] ?? {}
+    if (previous.doneSignature === item.signature) {
+      resolved += 1
+      return
+    }
+    if (Number.isFinite(previous.snoozeUntil) && previous.snoozeUntil > nowMs) {
+      snoozed += 1
+      return
+    }
+    active.push(item)
+  }
+
+  for (const project of projects) {
+    for (const repo of project.repos ?? []) {
+      const entries = repo.dirty?.entries ?? repo.dirty?.files ?? []
+      const attributed = entries.filter(file => file.session !== null && file.session !== undefined)
+      const base = {
+        projectId: project.id,
+        projectTitle: project.title,
+        repoRoot: repo.root,
+        repoName: repo.name,
+        repoPath: repo.root,
+        branch: repo.branch,
+        detached: repo.detached === true,
+        upstream: repo.upstream ?? null,
+      }
+      const signals = Array.isArray(repo.stale?.signals) ? repo.stale.signals : []
+      const dirtySignal = signals.find(signal => signal.kind === 'dirty')
+      const unpushedSignal = signals.find(signal => signal.kind === 'unpushed')
+      const upstreamSignal = signals.find(signal => signal.kind === 'no-upstream')
+
+      if (attributed.length > 0) {
+        const sessions = sessionsFromDirty(attributed).map(session => ({
+          id: session.id,
+          title: session.title,
+          lastAt: session.lastAt,
+          source: session.source,
+          files: session.files,
+        }))
+        const signature = shortSignature([
+          'agent-dirty',
+          repo.branch,
+          repo.lastCommit?.sha ?? '',
+          ...attributed.map(file => [
+            file.path, file.session.id, file.session.source ?? '', file.session.at ?? '',
+          ].join('\u0000')).sort(),
+        ].join('\u0001'))
+        consider({
+          ...base,
+          id: `${project.id}::${repo.root}::agent-dirty`,
+          kind: 'agent-dirty',
+          severity: 'high',
+          priority: 100,
+          signature,
+          files: attributed.length,
+          dirtyTotal: repo.dirty.total,
+          days: repo.stale?.daysSinceDirty ?? 0,
+          count: 0,
+          sessions,
+        })
+      } else if (dirtySignal !== undefined) {
+        const signature = shortSignature([
+          'dirty',
+          repo.branch,
+          repo.lastCommit?.sha ?? '',
+          ...entries.map(file => file.path).sort(),
+        ].join('\u0001'))
+        consider({
+          ...base,
+          id: `${project.id}::${repo.root}::dirty`,
+          kind: 'dirty',
+          severity: 'medium',
+          priority: 70,
+          signature,
+          files: repo.dirty.total,
+          dirtyTotal: repo.dirty.total,
+          days: dirtySignal.days ?? repo.stale?.daysSinceDirty ?? 0,
+          count: 0,
+          sessions: [],
+        })
+      }
+      if (unpushedSignal !== undefined) {
+        const count = unpushedSignal.count ?? repo.ahead ?? 0
+        const signature = shortSignature([
+          'unpushed',
+          repo.branch,
+          repo.lastCommit?.sha ?? '',
+          repo.upstream ?? '',
+          count,
+        ].join('\u0001'))
+        consider({
+          ...base,
+          id: `${project.id}::${repo.root}::unpushed`,
+          kind: 'unpushed',
+          severity: 'medium',
+          priority: 80,
+          signature,
+          files: repo.dirty?.total ?? 0,
+          dirtyTotal: repo.dirty?.total ?? 0,
+          days: unpushedSignal.days ?? 0,
+          count,
+          sessions: [],
+        })
+      }
+      if (upstreamSignal !== undefined && repo.lastCommit !== null) {
+        const signature = shortSignature([
+          'no-upstream', repo.branch, repo.lastCommit?.sha ?? '',
+        ].join('\u0001'))
+        consider({
+          ...base,
+          id: `${project.id}::${repo.root}::no-upstream`,
+          kind: 'no-upstream',
+          severity: 'low',
+          priority: 30,
+          signature,
+          files: 0,
+          dirtyTotal: repo.dirty?.total ?? 0,
+          days: 0,
+          count: repo.commitsInRange ?? 0,
+          sessions: [],
+        })
+      }
+    }
+  }
+
+  active.sort((left, right) => right.priority - left.priority
+    || (right.days ?? 0) - (left.days ?? 0)
+    || left.projectTitle.localeCompare(right.projectTitle)
+    || left.repoName.localeCompare(right.repoName))
+  return {
+    items: active,
+    counts: { active: active.length, snoozed, resolved },
+  }
+}
+
+/**
+ * 把还活着的会话按 cwd 挂到它所在的 worktree 上。
+ *
+ * 嵌套 worktree（例如 `<repo>/.agents/worktrees/foo`）会同时落在主仓库路径前缀里，
+ * 所以匹配最长的路径优先；宿主没有 sessions 服务时退化为只显示归属表里的会话。
+ * @param {Array<object>} projects 项目列表（就地修改 worktrees[].sessions）。
+ * @param {Array<{id: string, title: string, cwd: string}>} sessions 存活的会话。
+ */
+function attachLiveSessionsToWorktrees(projects, sessions) {
+  if (!Array.isArray(sessions) || sessions.length === 0) return
+  const worktrees = []
+  for (const project of projects) {
+    for (const repo of project.repos ?? []) {
+      for (const worktree of repo.worktrees ?? []) {
+        if (worktree.exists !== true || worktree.path === '') continue
+        worktrees.push({ worktree, real: safeRealpath(worktree.path) })
+      }
+    }
+  }
+  if (worktrees.length === 0) return
+  worktrees.sort((left, right) => right.real.length - left.real.length)
+
+  for (const session of sessions) {
+    if (session === null || typeof session !== 'object') continue
+    if (typeof session.id !== 'string' || session.id === '' || typeof session.cwd !== 'string'
+      || session.cwd === '') continue
+    const cwd = safeRealpath(session.cwd)
+    const hit = worktrees.find(item => {
+      const rel = relative(item.real, cwd)
+      return rel === '' || (rel !== '' && !rel.startsWith('..') && !isAbsolute(rel))
+    })
+    if (hit === undefined) continue
+    const list = hit.worktree.sessions
+    const existing = list.find(entry => entry.id === session.id)
+    if (existing !== undefined) {
+      existing.live = true
+      if ((existing.title === undefined || existing.title === '')
+        && typeof session.title === 'string' && session.title !== '') {
+        existing.title = session.title
+      }
+    } else {
+      list.push({
+        id: session.id,
+        title: typeof session.title === 'string' ? session.title : '',
+        lastAt: null,
+        source: 'live',
+        files: 0,
+        live: true,
+      })
+    }
+  }
+}
+
+/** 删掉只供 Host 聚合用的内部字段，避免随 API 发给浏览器。 */
+function stripInternalProjectData(projects) {
+  for (const project of projects ?? []) {
+    for (const repo of project.repos ?? []) {
+      if (repo.dirty !== undefined && repo.dirty !== null) delete repo.dirty.entries
+      for (const worktree of repo.worktrees ?? []) {
+        if (Object.prototype.hasOwnProperty.call(worktree, '_entries')) delete worktree._entries
+      }
+    }
+  }
+}
+
 /** git 在空仓库、无上游、未跟踪状态下的正常报错，不算失败。 */
 function isBenignGitError(message) {
   const text = String(message).toLowerCase()
@@ -1218,7 +1804,11 @@ async function buildWorkspaceProject(workspace, options, claimedRoots) {
 /** 汇总所有 Workspace（以及额外配置的仓库）的看板数据。 */
 async function collectBoard(options, deps) {
   const startedAt = Date.now()
-  const seenAt = typeof deps?.seenAt === 'function' ? deps.seenAt() : null
+  // `seenAtOverride` 只用于「复制周报」：把用户打开看板那一刻的基准传进来，
+  // 避免客户端标记已读之后摘要里的「自上次查看以来」被清空。
+  const seenAt = typeof options.seenAtOverride === 'string'
+    ? options.seenAtOverride
+    : (typeof deps?.seenAt === 'function' ? deps.seenAt() : null)
   // 增量只在「上次查看」落在合理范围内时才有意义；太久以前就不打扰了。
   const sinceUsable = seenAt !== null && Date.now() - Date.parse(seenAt) < 30 * 86_400_000
   const attribution = typeof deps?.attribution === 'function' ? deps.attribution() : null
@@ -1305,6 +1895,18 @@ async function collectBoard(options, deps) {
     }
   }
 
+  // 还活着的会话 → 所在 worktree（按 cwd 匹配最长路径）。
+  const liveSessions = typeof deps?.listSessions === 'function' ? deps.listSessions() : []
+  attachLiveSessionsToWorktrees(visible, liveSessions)
+
+  // 跟进列表与 Agent 工作账本都基于可见项目，且必须在内部 entries 被剥掉之前计算。
+  const attentionState = typeof deps?.attentionState === 'function'
+    ? deps.attentionState()
+    : { version: 1, items: {} }
+  const attention = buildAttention(visible, attentionState, Date.now())
+  const agentWork = collectAgentWork(visible)
+  stripInternalProjectData(projects)
+
   // 全仓库的陈旧信号汇总：卡片用明细，顶部用计数。
   const staleRepos = repos.filter(repo => (repo.stale?.signals?.length ?? 0) > 0)
 
@@ -1330,6 +1932,8 @@ async function collectBoard(options, deps) {
     projects: visible,
     hidden,
     since,
+    attention,
+    agentWork,
     staleRepos: staleRepos.length,
   }
 }
@@ -1425,6 +2029,56 @@ function applyHiddenAction(body) {
 }
 
 /**
+ * 修改一条「稍后提醒 / 已处理」状态。就地修改 `state`，由调用方落盘。
+ *
+ * action:
+ * - `snooze`  ：把当前活跃条目推迟 24 小时（需要条目仍在 `activeItems` 中）；
+ * - `resolve` ：记住当前条目的问题指纹，指纹不变就不再提醒；
+ * - `restore` ：移除某一条目的状态，让它立刻重新计算；
+ * - `clearAll`：清空全部稍后/已处理记录。
+ * @param {{ items: Record<string, object> }} state
+ * @param {unknown} body 请求体。
+ * @param {number} nowMs 当前时间。
+ * @param {Array<object>} activeItems 当前活跃的 attention 条目。
+ * @returns {{ action: string, id: string | null }}
+ */
+function applyAttentionAction(state, body, nowMs, activeItems) {
+  if (state.items === null || typeof state.items !== 'object') state.items = {}
+  const action = body !== null && typeof body === 'object' ? body.action : undefined
+  const id = body !== null && typeof body === 'object' ? body.id : undefined
+  if (action === 'clearAll') {
+    state.items = {}
+    return { action, id: null }
+  }
+  if (!['snooze', 'resolve', 'restore'].includes(action)) {
+    const error = new Error('action 必须是 snooze、resolve、restore 或 clearAll')
+    error.status = 400
+    throw error
+  }
+  if (typeof id !== 'string' || id === '' || id.length > 512) {
+    const error = new Error('id 必须是非空字符串')
+    error.status = 400
+    throw error
+  }
+  if (action === 'restore') {
+    delete state.items[id]
+    return { action, id }
+  }
+  const item = (activeItems ?? []).find(candidate => candidate.id === id)
+  if (item === undefined) {
+    const error = new Error('没有找到这个待跟进条目（它可能已经变化或被处理）')
+    error.status = 404
+    throw error
+  }
+  if (action === 'snooze') {
+    state.items[id] = { snoozeUntil: nowMs + ATTENTION_SNOOZE_MS }
+  } else {
+    state.items[id] = { doneSignature: item.signature }
+  }
+  return { action, id }
+}
+
+/**
  * 单个工作区的看板数据，供会话内/新建会话页的紧凑状态条使用。
  * 只扫描这一个工作区，比整块看板便宜；缓存与整块看板同样的 TTL。
  */
@@ -1448,9 +2102,14 @@ function createProjectLoader(deps, options) {
           return { ok: true, days, generatedAt: new Date().toISOString(), hidden: false, project: null, missing: true }
         }
         const hidden = hiddenIds.has(`workspace:${workspace.id}`)
-        const project = hidden
+        let project = hidden
           ? null
           : await buildWorkspaceProject(workspace, { ...options, days })
+        if (project !== null) {
+          const liveSessions = typeof deps?.listSessions === 'function' ? deps.listSessions() : []
+          attachLiveSessionsToWorktrees([project], liveSessions)
+          stripInternalProjectData([project])
+        }
         return { ok: true, days, generatedAt: new Date().toISOString(), hidden, project }
       })()
       inflight.set(key, pending)
@@ -1630,6 +2289,30 @@ const DIGEST_COPY = {
     title: '项目进展',
     window: '近 {days} 天',
     summary: '共 {projects} 个项目、{repos} 个 Git 仓库；{commits} 个提交，{dirty} 处未提交改动分布在 {dirtyRepos} 个仓库。',
+    attention: {
+      heading: '需要你跟进（{count}）',
+      line: '- **{severity}** {project} / {repo} — {reason}；下一步：{next}。',
+      more: '……另有 {count} 项，见完整看板。',
+      severity: { high: '优先', medium: '留意', low: '可选' },
+      reason: {
+        agentDirty: '{files} 个未提交文件仍连着 {sessions} 个会话的改动',
+        agentDirtyDays: '{files} 个未提交文件仍连着 {sessions} 个会话的改动（最早的已放 {days} 天）',
+        dirty: '{files} 个未提交改动已放了 {days} 天',
+        unpushed: '{count} 个提交已 {days} 天未推送',
+        noUpstream: '分支 {branch} 没有设置上游，push 没有默认目标',
+      },
+      next: {
+        agentDirty: '打开对应会话确认改动，再提交或清理',
+        dirty: '查看改动文件，提交或清理',
+        unpushed: '检查后推送，或确认这些提交只留在本地',
+        noUpstream: '设置上游分支，或确认这个仓库只在本地使用',
+      },
+    },
+    sinceHeading: '自上次查看以来（{when}）',
+    sinceLine: '- {title}：+{commits} 个提交 — 最新：{latest}',
+    groupHeading: '  - **{type}**（{count}）',
+    groupCommit: '    - `{short}` {subject} — {when}',
+    otherType: '其他',
     commits: '提交（{count}）',
     noCommits: '这个窗口内没有提交。',
     dirty: '未提交改动（{count}）',
@@ -1647,6 +2330,30 @@ const DIGEST_COPY = {
     title: 'Project activity',
     window: 'last {days} days',
     summary: '{projects} projects, {repos} Git repositories: {commits} commits, {dirty} uncommitted changes in {dirtyRepos} repositories.',
+    attention: {
+      heading: 'Needs follow-up ({count})',
+      line: '- **{severity}** {project} / {repo} — {reason}; next: {next}.',
+      more: '…and {count} more in the full board.',
+      severity: { high: 'High', medium: 'Check', low: 'Optional' },
+      reason: {
+        agentDirty: '{files} uncommitted file(s) still linked to {sessions} Session(s)',
+        agentDirtyDays: '{files} uncommitted file(s) still linked to {sessions} Session(s) (oldest {days} d)',
+        dirty: '{files} uncommitted change(s) sitting for {days} days',
+        unpushed: '{count} unpushed commit(s) for {days} days',
+        noUpstream: 'Branch {branch} has no upstream, so push has no default target',
+      },
+      next: {
+        agentDirty: 'Open the linked Session, confirm the changes, then commit or clean them up',
+        dirty: 'Review the changed files, then commit or clean them up',
+        unpushed: 'Review and push, or confirm these commits stay local only',
+        noUpstream: 'Set an upstream branch, or confirm this repository is local-only',
+      },
+    },
+    sinceHeading: 'Since last visit ({when})',
+    sinceLine: '- {title}: +{commits} commits — latest: {latest}',
+    groupHeading: '  - **{type}** ({count})',
+    groupCommit: '    - `{short}` {subject} — {when}',
+    otherType: 'other',
     commits: 'Commits ({count})',
     noCommits: 'No commits in this window.',
     dirty: 'Uncommitted ({count})',
@@ -1688,6 +2395,79 @@ function digestRelative(iso, nowMs, language) {
   return `${Math.round(hours / 24)} d ago`
 }
 
+/** 一眼能归类的 Conventional Commits 类型；其它和普通句子都归入 `other`。 */
+const COMMIT_TYPE_ORDER = [
+  'feat', 'fix', 'refactor', 'perf', 'docs', 'test', 'build', 'ci', 'chore', 'style', 'revert',
+]
+
+/**
+ * 从提交主题里取 Conventional Commit 类型。
+ * @param {string} subject
+ * @returns {string}
+ */
+function commitTypeOf(subject) {
+  const match = /^\s*([a-zA-Z]+)(?:\([^)]*\))?!?:\s*/.exec(String(subject ?? ''))
+  const type = match === null ? '' : match[1].toLowerCase()
+  return COMMIT_TYPE_ORDER.includes(type) ? type : 'other'
+}
+
+/**
+ * 把提交按类型分组，保持已知类型顺序（feat/fix/refactor…），未知类型放最后。
+ * @param {Array<{subject: string}>} commits
+ * @returns {Array<{ type: string, commits: Array<object> }>}
+ */
+function groupCommitsByType(commits) {
+  const groups = new Map()
+  for (const commit of commits ?? []) {
+    const type = commitTypeOf(commit.subject)
+    const list = groups.get(type) ?? []
+    list.push(commit)
+    groups.set(type, list)
+  }
+  return [...groups.entries()]
+    .map(([type, list]) => ({ type, commits: list }))
+    .sort((left, right) => {
+      const leftIndex = COMMIT_TYPE_ORDER.indexOf(left.type)
+      const rightIndex = COMMIT_TYPE_ORDER.indexOf(right.type)
+      return (leftIndex === -1 ? COMMIT_TYPE_ORDER.length : leftIndex)
+        - (rightIndex === -1 ? COMMIT_TYPE_ORDER.length : rightIndex)
+    })
+}
+
+/** 把一条 attention item 折成摘要里的原因文本。 */
+function attentionReasonText(item, copy) {
+  const reasons = copy.attention.reason
+  switch (item.kind) {
+    case 'agent-dirty':
+      return fillTemplate(
+        item.days > 0 ? reasons.agentDirtyDays : reasons.agentDirty,
+        {
+          files: item.files ?? 0,
+          sessions: item.sessions?.length ?? 0,
+          days: item.days ?? 0,
+        },
+      )
+    case 'dirty':
+      return fillTemplate(reasons.dirty, { files: item.files ?? 0, days: item.days ?? 0 })
+    case 'unpushed':
+      return fillTemplate(reasons.unpushed, { count: item.count ?? 0, days: item.days ?? 0 })
+    case 'no-upstream':
+      return fillTemplate(reasons.noUpstream, { branch: item.branch || '(detached)' })
+    default:
+      return item.kind
+  }
+}
+
+/** 一条 attention item 的下一步建议文本。 */
+function attentionNextText(item, copy) {
+  const next = copy.attention.next
+  if (item.kind === 'agent-dirty') return next.agentDirty
+  if (item.kind === 'dirty') return next.dirty
+  if (item.kind === 'unpushed') return next.unpushed
+  if (item.kind === 'no-upstream') return next.noUpstream
+  return ''
+}
+
 /**
  * 把看板数据渲染成 Markdown 摘要（周报 / 晨报共用）。
  * @param {object} board `collectBoard` 的返回值。
@@ -1712,6 +2492,44 @@ function buildDigest(board, options) {
     lines.push('')
   }
 
+  // ① 先给需要人处理/确认的三件事；其余留给看板，避免摘要变成流水账。
+  const attention = Array.isArray(board.attention?.items) ? board.attention.items : []
+  if (attention.length > 0) {
+    lines.push(`## ${fillTemplate(copy.attention.heading, { count: attention.length })}`)
+    lines.push('')
+    for (const item of attention.slice(0, 3)) {
+      lines.push(fillTemplate(copy.attention.line, {
+        severity: copy.attention.severity[item.severity] ?? item.severity,
+        project: item.projectTitle,
+        repo: item.repoName,
+        reason: attentionReasonText(item, copy),
+        next: attentionNextText(item, copy),
+      }))
+    }
+    if (attention.length > 3) {
+      lines.push(fillTemplate(copy.attention.more, { count: attention.length - 3 }))
+    }
+    lines.push('')
+  }
+
+  // ② 上次查看以来的新增，而不是只重复固定窗口里的全部提交。
+  const since = board.since
+  if (since !== null && since !== undefined && since.commits > 0) {
+    lines.push(`## ${fillTemplate(copy.sinceHeading, {
+      when: digestRelative(since.at, nowMs, options.language),
+    })}`)
+    lines.push('')
+    for (const item of since.items ?? []) {
+      const latest = item.latest?.[0]?.subject ?? '—'
+      lines.push(fillTemplate(copy.sinceLine, {
+        title: item.title,
+        commits: item.commits,
+        latest,
+      }))
+    }
+    lines.push('')
+  }
+
   for (const project of board.projects) {
     const repos = project.repos ?? []
     if (repos.length === 0) continue
@@ -1723,14 +2541,26 @@ function buildDigest(board, options) {
       head.push(fillTemplate(copy.commits, { count: repo.commitsInRange }))
       if (repo.dirty.total > 0) head.push(fillTemplate(copy.dirty, { count: repo.dirty.total }))
       lines.push(`- ${head.join(' · ')}`)
-      if (repo.commits.length === 0) {
+      const visibleCommits = repo.commits.slice(0, options.maxCommits)
+      if (visibleCommits.length === 0) {
         lines.push(`  ${copy.noCommits}`)
       } else {
-        for (const commit of repo.commits.slice(0, options.maxCommits)) {
-          const when = digestRelative(commit.at, nowMs, options.language)
-          lines.push(`  - \`${commit.short}\` ${commit.subject} — ${when}`)
+        // ③ 按 Conventional Commit 类型分组，站会上能直接说「这周主要是 feat / fix」。
+        for (const group of groupCommitsByType(visibleCommits)) {
+          lines.push(fillTemplate(copy.groupHeading, {
+            type: group.type === 'other' ? copy.otherType : group.type,
+            count: group.commits.length,
+          }))
+          for (const commit of group.commits) {
+            const when = digestRelative(commit.at, nowMs, options.language)
+            lines.push(fillTemplate(copy.groupCommit, {
+              short: commit.short,
+              subject: commit.subject,
+              when,
+            }))
+          }
         }
-        const hidden = repo.commitsInRange - Math.min(repo.commits.length, options.maxCommits)
+        const hidden = repo.commitsInRange - visibleCommits.length
         if (hidden > 0) lines.push(`  ${fillTemplate(copy.more, { count: hidden })}`)
       }
       const signals = repo.stale?.signals ?? []
@@ -1784,8 +2614,8 @@ function sendJson(res, status, body) {
   res.end(text)
 }
 
-/** 构造看板路由：整块看板、单个工作区、隐藏/恢复。 */
-function createRouteHandler(ctx, loadBoard, loadProject, options) {
+/** 构造看板路由：整块看板、单个工作区、隐藏/恢复、待跟进与摘要。 */
+function createRouteHandler(ctx, loadBoard, loadProject, options, loadDigestBoard) {
   /**
    * @param {import('node:http').IncomingMessage} req
    * @param {import('node:http').ServerResponse} res
@@ -1801,7 +2631,9 @@ function createRouteHandler(ctx, loadBoard, loadProject, options) {
       }
       const url = new URL(req.url ?? '/', 'http://localhost')
       const relative = url.pathname.slice(ROUTE_PREFIX.length).replace(/^\/+/, '')
-      const known = new Set(['', 'board', 'hidden', 'project', 'seen', 'commit', 'digest'])
+      const known = new Set([
+        '', 'board', 'hidden', 'project', 'seen', 'commit', 'digest', 'attention',
+      ])
       if (!known.has(relative)) {
         sendJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: `no route for ${url.pathname}` } })
         return
@@ -1844,7 +2676,20 @@ function createRouteHandler(ctx, loadBoard, loadProject, options) {
       // ⑤ 周报 / 晨报：同一份数据渲染成 Markdown，可直接贴到 PR 或群里。
       if (req.method === 'GET' && relative === 'digest') {
         const language = url.searchParams.get('lang') === 'en' ? 'en' : 'zh'
-        const board = await loadBoard(days, force)
+        // 复制周报可以带上打开看板那一刻的 seen 基准，避免 markSeen 之后
+        // 「自上次查看以来」变成空档。只接受合理的过去 ISO 时间。
+        const sinceParam = url.searchParams.get('since')
+        let baseline = null
+        if (sinceParam !== null && sinceParam !== '') {
+          const parsed = Date.parse(sinceParam)
+          if (Number.isFinite(parsed) && parsed <= Date.now() + 60_000
+            && Date.now() - parsed <= 90 * 86_400_000) {
+            baseline = new Date(parsed).toISOString()
+          }
+        }
+        const board = baseline !== null && typeof loadDigestBoard === 'function'
+          ? await loadDigestBoard(days, baseline)
+          : await loadBoard(days, force)
         const markdown = buildDigest(board, {
           days,
           language,
@@ -1870,6 +2715,21 @@ function createRouteHandler(ctx, loadBoard, loadProject, options) {
       if (req.method === 'POST' && relative === 'hidden') {
         applyHiddenAction(await readJsonBody(req))
         // 隐藏状态变了，缓存必须失效，返回新看板省一次往返。
+        sendJson(res, 200, { ok: true, board: await loadBoard(days, true) })
+        return
+      }
+      if (req.method === 'POST' && relative === 'attention') {
+        const body = await readJsonBody(req)
+        const action = body !== null && typeof body === 'object' ? body.action : undefined
+        let activeItems = []
+        if (action === 'snooze' || action === 'resolve') {
+          const board = await loadBoard(days, false)
+          activeItems = board.attention?.items ?? []
+        }
+        const state = readAttentionState()
+        applyAttentionAction(state, body, Date.now(), activeItems)
+        writeAttentionState(state)
+        // 状态变了，强制重算看板并一起返回。
         sendJson(res, 200, { ok: true, board: await loadBoard(days, true) })
         return
       }
@@ -1920,6 +2780,38 @@ function toToolValue(board) {
     return `- ${project.title} [${project.branch}] 近 ${board.days} 天 ${project.commits} 个提交，`
       + `未提交 ${project.dirtyFiles}，最近：${project.lastCommit || '无'}`
   })
+  const attention = (board.attention?.items ?? []).map(item => ({
+    kind: item.kind,
+    project: item.projectTitle,
+    repo: item.repoName,
+    branch: item.branch ?? '',
+    files: item.files ?? 0,
+    count: item.count ?? 0,
+    days: item.days ?? 0,
+    sessionIds: (item.sessions ?? []).map(session => session.id),
+  }))
+  if (attention.length > 0) {
+    lines.push('')
+    lines.push(`需要跟进 ${attention.length} 项：`)
+    for (const item of attention) {
+      const parts = [`${item.project} / ${item.repo}`, `kind=${item.kind}`]
+      if (item.files > 0) parts.push(`files=${item.files}`)
+      if (item.count > 0) parts.push(`count=${item.count}`)
+      if (item.days > 0) parts.push(`days=${item.days}`)
+      if (item.sessionIds.length > 0) parts.push(`sessions=${item.sessionIds.join(',')}`)
+      lines.push(`- ${parts.join(' · ')}`)
+    }
+  }
+  const agentWork = (board.agentWork?.sessions ?? []).map(session => ({
+    sessionId: session.sessionId,
+    title: session.title,
+    fileCount: session.files.length,
+    sources: session.sources ?? [],
+    repos: session.repos ?? [],
+  }))
+  const workTotals = board.agentWork?.totals ?? {
+    sessions: 0, files: 0, totalDirty: 0, unattributedFiles: 0, projects: 0, repos: 0,
+  }
   if (hiddenCount > 0) lines.push(`（另有 ${hiddenCount} 个项目已隐藏，不计入以上数据）`)
   return {
     days: board.days,
@@ -1928,6 +2820,10 @@ function toToolValue(board) {
     repoCount: board.totals.repos,
     commitCount: board.totals.commits,
     dirtyRepoCount: board.totals.dirtyRepos,
+    attentionCount: attention.length,
+    attention,
+    agentWork,
+    agentWorkSummary: workTotals,
     projects,
     summary: lines.join('\n'),
   }
@@ -1963,7 +2859,7 @@ function registerAgentTool(scoped, loadBoard, defaults) {
         additionalProperties: false,
         required: [
           'days', 'hiddenCount', 'projectCount', 'repoCount', 'commitCount', 'dirtyRepoCount',
-          'summary', 'projects',
+          'summary', 'projects', 'attentionCount', 'attention', 'agentWork', 'agentWorkSummary',
         ],
         properties: {
           days: { type: 'integer' },
@@ -1972,6 +2868,53 @@ function registerAgentTool(scoped, loadBoard, defaults) {
           repoCount: { type: 'integer' },
           commitCount: { type: 'integer' },
           dirtyRepoCount: { type: 'integer' },
+          attentionCount: { type: 'integer' },
+          attention: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['kind', 'project', 'repo', 'branch', 'files', 'count', 'days', 'sessionIds'],
+              properties: {
+                kind: { type: 'string' },
+                project: { type: 'string' },
+                repo: { type: 'string' },
+                branch: { type: 'string' },
+                files: { type: 'integer' },
+                count: { type: 'integer' },
+                days: { type: 'integer' },
+                sessionIds: { type: 'array', items: { type: 'string' } },
+              },
+            },
+          },
+          agentWork: {
+            type: 'array',
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['sessionId', 'title', 'fileCount', 'sources', 'repos'],
+              properties: {
+                sessionId: { type: 'string' },
+                title: { type: 'string' },
+                fileCount: { type: 'integer' },
+                sources: { type: 'array', items: { type: 'string' } },
+                repos: { type: 'array', items: { type: 'string' } },
+              },
+            },
+          },
+          agentWorkSummary: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['sessions', 'files', 'totalDirty', 'unattributedFiles', 'projects', 'repos'],
+            properties: {
+              sessions: { type: 'integer' },
+              files: { type: 'integer' },
+              totalDirty: { type: 'integer' },
+              unattributedFiles: { type: 'integer' },
+              projects: { type: 'integer' },
+              repos: { type: 'integer' },
+            },
+          },
           summary: { type: 'string' },
           projects: {
             type: 'array',
@@ -2146,11 +3089,39 @@ export function apply(ctx, config) {
   // Workspace 注册表是可选依赖：没有它时退回默认工作目录，插件依旧可用。
   // 归属状态在内存里维护一份，扫描直接读它；落盘由事件监听去抖完成。
   const attributionState = readAttributionState()
+  if (attributionState.pruned > 0) {
+    try {
+      writeAttributionState(attributionState)
+      log.info(`git-activity: 已清理 ${attributionState.pruned} 条目录已不存在的失效归属记录`)
+    } catch (error) {
+      log.warn(`git-activity: 失效归属记录落盘失败 ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
   const deps = {
     hiddenIds: () => readHiddenIds(),
     seenAt: () => readSeenAt(),
+    attentionState: () => readAttentionState(),
     attribution: () => attributionState.entries,
     attributionWindows: () => attributionState.windows,
+    listSessions() {
+      try {
+        const sessions = ctx.get('sessions')
+        const list = sessions !== null && sessions !== undefined && typeof sessions.list === 'function'
+          ? sessions.list()
+          : []
+        return Array.from(list ?? []).flatMap(session => {
+          const id = typeof session?.id === 'string' ? session.id : ''
+          const cwd = typeof session?.cwd === 'string'
+            ? session.cwd
+            : (typeof session?.header?.cwd === 'string' ? session.header.cwd : '')
+          if (id === '' || cwd === '') return []
+          const title = typeof session.header?.title === 'string' ? session.header.title : ''
+          return [{ id, title, cwd }]
+        })
+      } catch {
+        return []
+      }
+    },
     listWorkspaces() {
       const registry = ctx.get('workspaceRegistry')
       if (registry !== undefined && registry !== null && typeof registry.list === 'function') {
@@ -2173,6 +3144,11 @@ export function apply(ctx, config) {
 
   const loadBoard = createBoardLoader(deps, options)
   const loadProject = createProjectLoader(deps, options)
+  const loadDigestBoard = (days, baseline) => collectBoard({
+    ...options,
+    days,
+    ...(typeof baseline === 'string' ? { seenAtOverride: baseline } : {}),
+  }, deps)
 
   ctx.inject(['webServer'], scoped => {
     scoped.effect(() => {
@@ -2181,7 +3157,7 @@ export function apply(ctx, config) {
         path: ROUTE_PREFIX,
         // 默认就是 required；显式写出来，免得以后默认值变了悄悄变成匿名路由。
         auth: 'required',
-        handler: createRouteHandler(scoped, loadBoard, loadProject, options),
+        handler: createRouteHandler(scoped, loadBoard, loadProject, options, loadDigestBoard),
       })
       return () => {
         try {
@@ -2225,4 +3201,32 @@ export function apply(ctx, config) {
       // 工具是可选增益，注册失败不影响看板。
     }
   })
+}
+
+// 供 Node 内置测试与诊断脚本直接验证纯逻辑；这些导出不改变插件入口。
+export {
+  ATTENTION_SNOOZE_MS,
+  applyAttentionAction,
+  buildAttention,
+  buildDigest,
+  collectAgentWork,
+  collectBoard,
+  commitTypeOf,
+  computeStale,
+  createRouteHandler,
+  discoverRepoRoots,
+  groupCommitsByType,
+  normalizeOptions,
+  parseCommits,
+  parseStatus,
+  parseUnifiedDiff,
+  parseWorktreeList,
+  readAttentionState,
+  readAttributionState,
+  readRepo,
+  readWorktrees,
+  recordAttribution,
+  stripInternalProjectData,
+  writeAttentionState,
+  writeAttributionState,
 }
