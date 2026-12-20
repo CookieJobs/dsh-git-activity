@@ -1,23 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Project activity board">
-  <defs>
-    <linearGradient id="ga-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#3b6ef6"/>
-      <stop offset="1" stop-color="#7b3ff2"/>
-    </linearGradient>
-  </defs>
-  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#ga-bg)"/>
-  <g stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" fill="none">
-    <path d="M23 19.5v25"/>
-    <path d="M23 26.5h13.5"/>
-    <path d="M36.5 26.5v6.5"/>
+  <title>Project activity board</title>
+  <rect width="64" height="64" rx="15" fill="#14231D"/>
+  <path d="M16 16v32" fill="none" stroke="#7E9488" stroke-width="2.8" stroke-linecap="round"/>
+  <g fill="none" stroke-width="4.2" stroke-linecap="round">
+    <path d="M22 18h23" stroke="#F4EFE3"/>
+    <path d="M22 32h21" stroke="#FF6B3D"/>
+    <path d="M22 46h16" stroke="#F4EFE3"/>
   </g>
-  <g fill="#ffffff">
-    <circle cx="23" cy="15" r="4"/>
-    <circle cx="23" cy="49" r="4"/>
-    <circle cx="40.5" cy="26.5" r="4"/>
-  </g>
-  <g fill="#ffffff" opacity="0.92">
-    <rect x="42" y="38" width="4" height="11" rx="1.4"/>
-    <rect x="48.5" y="31" width="4" height="18" rx="1.4"/>
+  <g>
+    <circle cx="16" cy="18" r="4.6" fill="#14231D"/>
+    <circle cx="16" cy="18" r="3.8" fill="#F4EFE3"/>
+    <circle cx="16" cy="32" r="5.3" fill="#14231D"/>
+    <circle cx="16" cy="32" r="4.8" fill="#FF6B3D"/>
+    <circle cx="16" cy="46" r="4.6" fill="#14231D"/>
+    <circle cx="16" cy="46" r="3.8" fill="#F4EFE3"/>
   </g>
 </svg>
