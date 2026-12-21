@@ -1,48 +1,70 @@
 name: Publish to npm
 
-# Publishes the package with npm Trusted Publishing (OIDC): GitHub mints a
-# short-lived credential per run, so no NPM_TOKEN secret is stored anywhere.
+# One release gate: pushing an annotated vX.Y.Z tag runs this workflow.
+# It verifies tag/package/commit agreement, tests, publishes to npm with
+# Trusted Publishing (OIDC, no long-lived token), waits until the registry
+# serves that exact gitHead, and only then creates the GitHub Release.
 #
-# One-time setup on npmjs.com, after the package exists:
-#   Package → Settings → Trusted Publisher → GitHub Actions
-#   Organization/user: CookieJobs
-#   Repository: dsh-git-activity
-#   Workflow filename: publish.yml
-#   Environment: (leave empty)
-#
-# Until that is configured this workflow fails at the publish step; the check
-# step still runs, so it is safe to trigger by hand.
+# A rerun is safe: if npm already has this version from this commit it skips
+# `npm publish` and continues to the GitHub Release step. Keep this filename
+# (publish.yml): npm Trusted Publisher is configured against it.
 
 on:
+  push:
+    tags: ['v*']
+  # Manual reruns only: dispatch against the tag ref, e.g.
+  #   gh workflow run publish.yml --ref v0.3.2
   workflow_dispatch:
-  release:
-    types: [published]
 
 permissions:
-  contents: read
-  # OIDC token: both trusted publishing and --provenance need it.
+  # Create/update the GitHub Release with github.token.
+  contents: write
+  # OIDC token for npm Trusted Publishing and provenance.
   id-token: write
+
+# Never let two tag runs publish the same package concurrently. A second run
+# waits instead of being cancelled, which is important for retry recovery.
+concurrency:
+  group: publish-npm
+  # The default pending slot would let a third queued release cancel the
+  # second one. Keep up to 100 waiting runs instead of silently dropping one.
+  queue: max
+  cancel-in-progress: false
 
 jobs:
   publish:
-    name: Publish ${{ github.ref_name }}
+    name: Release ${{ github.ref_name }}
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The full tag history is needed by the tag/commit verification
+          # and by GitHub's generated release notes.
+          fetch-depth: 0
 
       - name: Use Node 24
         uses: actions/setup-node@v4
         with:
           node-version: '24'
 
-      # Trusted publishing needs npm >= 11.5.1; runner images ship an older one.
+      # Trusted publishing / provenance requires npm >= 11.5.1. The runner
+      # image ships an older npm, so upgrade it explicitly.
       - name: Upgrade npm
         run: npm install -g 'npm@^11.5.1' && npm --version
 
-      - name: Run repository checks
+      - name: Verify tag, package.json, market index and HEAD agree
+        run: node scripts/release-ci.mjs verify --tag "$RELEASE_TAG"
+
+      - name: Run tests and repository checks
         run: npm test && npm run check
 
-      # No NODE_AUTH_TOKEN and no registry-url: with a configured trusted
-      # publisher npm detects the GitHub OIDC environment and exchanges it.
-      - name: Publish
-        run: npm publish --provenance --access public
+      - name: Publish to npm (idempotent; skips an already-published commit)
+        run: node scripts/release-ci.mjs publish --tag "$RELEASE_TAG"
+
+      - name: Create GitHub Release after npm is visible
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-ci.mjs release --tag "$RELEASE_TAG"

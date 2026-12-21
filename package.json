@@ -61,6 +61,7 @@
   "scripts": {
     "check": "node scripts/check.mjs",
     "check:dsh": "node scripts/check-dsh.mjs",
+    "release": "node scripts/release.mjs",
     "test": "node --test"
   },
   "publishConfig": {

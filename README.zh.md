@@ -205,19 +205,23 @@ Agent 会用 `schedule_create` 建一个调用 `git_activity_digest` 的任务�
 | `client.js` | 浏览器半身：看板页面、会话内状态条、新建会话徽标、右侧栏详情标签 |
 | `cordis.patch.yml` | 插入 Host 行的 bundle patch |
 | `locale/en.json`、`locale/zh.json` | 插件管理页里的标题与描述 |
-| `market/index.json` | 插件市场索引条目，按 commit 固定版本 |
+| `market/index.json` | 插件市场索引条目，指向当前 npm 发行版 |
 | `scripts/check.mjs` | 仓库自检：语法、manifest 接线、语言文件、市场索引 |
 | `scripts/check-dsh.mjs` | 针对已安装 DSH 的兼容检查：版本 + 插件用到的每个扩展点 |
+| `scripts/release.mjs` | 本地发版命令：检查干净的 `main`、测试、升版、提交并打 tag；可选原子推送 |
+| `scripts/release-ci.mjs` | tag 工作流：tag 校验、幂等 npm 发布、等待 registry 可读、创建 GitHub Release |
 | `test/attention.test.mjs` | 单元测试：状态解析、待跟进状态、工作账本、提交类型分组与摘要渲染 |
 | `test/git.test.mjs` | 临时仓库集成测试：未提交/已删除文件、归属、worktree 与内部字段剥离 |
 | `test/client.test.mjs` | 无依赖的 React 元素冒烟测试：词典一致性、待跟进卡片、工作账本与 worktree 界面 |
 | `test/route.test.mjs` | HTTP 路由测试：待跟进稍后/已处理/清空与摘要 `since` 基准 |
+| `test/release.test.mjs` | 发版安全测试：tag/版本/commit 校验、失败重跑恢复与工作流契约 |
 | `docs/board*.png` | README 配图，由插件真实组件渲染生成 |
 
 ```sh
 npm run check        # 不需要安装任何依赖
 npm test             # node:test fixture 测试；需要 PATH 里有 git
 npm run check:dsh    # DSH 升级后跑：版本 + 扩展点
+npm run release -- patch   # 本地切一个带 tag 的版本；加 --push 一步原子推送
 ```
 
 没有构建步骤。改完文件重新安装 bundle（或在**插件**页面重新加载）即可生效。

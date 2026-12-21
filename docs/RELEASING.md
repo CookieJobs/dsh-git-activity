@@ -1,59 +1,91 @@
 # Releasing
 
-The plugin ships through three channels. Two need nothing but a push; the third needs an npm account.
+A release is one local command and one push. Pushing ordinary commits to `main` runs CI only; a
+`v*` tag is the release gate. That gate publishes npm with Trusted Publishing (OIDC, no long-lived
+token), waits for the registry to serve the exact commit, and only then creates the GitHub Release.
 
-## 1. Bump the version
+## 1. Cut a release locally
 
-```sh
-# keep these in step: package.json, the git tag, and market/index.json
-npm version minor --no-git-tag-version
-```
-
-Update `market/index.json` **after** the release commit exists, because a market entry pins an exact
-commit (see step 3).
-
-## 2. Publish the commit
+From a clean `main` that equals `origin/main` after fetching:
 
 ```sh
-npm run check && npm test   # static checks + unit/fixture/client/route tests
-git commit -am "release: 0.2.0"
-git push origin main
-git tag -a v0.2.0 -m "dsh-git-activity 0.2.0" && git push origin v0.2.0
+npm run release -- patch           # or minor / major / an explicit X.Y.Z
+git push --atomic origin main refs/tags/vX.Y.Z
 ```
 
-The CI workflow runs the same checks and tests on Node 22 and 24 for every push and pull request.
+Or combine the final push with the script:
 
-## 3. Update the plugin-market index
-
-`market/index.json` is a format-1 index that DSH's Discover tab reads. One entry lists installable
-versions, each pinned to a **40-hex commit** so an install is reproducible even as `main` moves on.
-
-```jsonc
-{
-  "version": "0.2.0",
-  "publishTimestamp": 1798761600,     // Unix seconds of the release commit
-  "source": {
-    "type": "git",
-    "url": "https://github.com/CookieJobs/dsh-git-activity.git",
-    "commit": "<40-hex sha of the release commit>"   // git rev-parse v0.2.0^{commit}
-  },
-  "engines": { "dsh": ">=0.2.2-rc.5" }
-}
+```sh
+npm run release -- patch --push
 ```
 
-Steps:
+`npm run release` is deliberately conservative. Before changing anything it checks that the tree is
+clean, the branch is `main`, `main` equals `origin/main`, the tag is free, and npm has neither this
+version nor a newer `latest`. It runs `npm run check` and `npm test`, updates `package.json` and the
+single npm-sourced entry in `market/index.json`, verifies the index, commits `release: X.Y.Z`, and
+creates the annotated tag `vX.Y.Z`. `--push` performs `git push --atomic origin main
+refs/tags/vX.Y.Z`; without it the script only prints that command. `--dry-run` prints the planned
+version/tag without changing files.
 
-1. Push the release commit (step 2) and note its SHA: `git rev-parse v0.2.0^{commit}`.
-2. Prepend the new version object to `plugins[0].versions` (newest first).
-3. `npm run check` — it fails when the index version or name drifts from `package.json`.
-4. Commit and push. Users see the new version on the next index refresh (`cacheTtlMs`, 10 minutes by
-   default).
+The market's `publishTimestamp` is set when the local release starts, not from npm's later
+publishing receipt. That small approximation is intentional: the workflow does not need a follow-up
+bot commit on `main` (and therefore cannot race a human push or depend on bypassing branch
+protection).
 
-Keep older versions listed: DSH lets a user pick a version, and a pin keeps old installs working.
+## 2. What the tag workflow does
 
-## 4. Publishing to npm
+`.github/workflows/publish.yml` runs on a `v*` tag push and on manual dispatch. **Dispatch must be
+against the tag ref**, for example `gh workflow run publish.yml --ref v0.3.2`; dispatching from
+`main` is refused. The job:
 
-**Status: `0.1.0` is published** — https://www.npmjs.com/package/dsh-git-activity
+1. checks out the tagged commit (`fetch-depth: 0`) and verifies that the tag, `package.json`,
+   `market/index.json` and `HEAD` all describe the same version and commit;
+2. runs `npm test && npm run check`;
+3. publishes with `npm publish --provenance --access public` only when needed;
+4. polls npm's live version-manifest and dist-tags endpoints (up to 15 minutes) until that version is
+   served with the expected `gitHead` and is `dist-tags.latest`; this avoids the five-minute cached
+   packument, which can still report the previous version right after a publish;
+5. creates the GitHub Release with generated notes only after npm is visible. If the Release already
+   exists it is left alone; if it is a draft, older than current npm `latest`, or npm metadata does
+   not match the tagged commit, the step refuses rather than guessing.
+
+Reruns are safe. If npm already has the version **from this commit**, the publish step skips it and
+the following step creates the missing GitHub Release. If a publish reports that the version exists
+but the registry initially looked empty, the workflow accepts the conflict only after the registry
+confirms the same `gitHead`. A version published from a different commit, or a new version that is
+not greater than npm's current `latest`, fails before publishing.
+
+Keep the workflow filename `publish.yml`: npm Trusted Publisher is configured against that filename.
+Creating the Release with `github.token` is intentional; the workflow has `contents: write` only for
+that and `id-token: write` for npm OIDC.
+
+## 3. The plugin-market index
+
+`market/index.json` is the format-1 index DSH's Discover tab reads. This plugin's current entry uses
+`"source": { "type": "npm" }`; `scripts/check.mjs` requires its version to equal `package.json`.
+`npm run release` rewrites that one version entry (version, release-start `publishTimestamp`, npm
+source) and keeps engines; DSH picks it up after its index refresh (10-minute default `cacheTtlMs`).
+The release script, not a separate manual edit, is the source of truth for this bookkeeping.
+
+The awesome-dsh-plugin listing is separate: once the listing PR is merged, routine version releases
+need no catalog PR. Only changes to its description/category/etc. require a new upstream PR.
+
+## 4. When something goes wrong
+
+- A tag/version mismatch, a tag on the wrong commit, or a non-increasing version fails before any npm
+  publish. Fix the issue and push a new tag; do not reuse that tag for a published npm version.
+- If the workflow fails after npm accepted the publish, wait for registry visibility and rerun the
+  same workflow (Actions **Re-run jobs**, or `gh workflow run publish.yml --ref vX.Y.Z`). It skips
+  the already-published commit and only fills in the missing steps.
+- Never delete/recreate a tag or force-push `main` to repair a release. npm versions are immutable:
+  if the wrong commit was published, publish a new version.
+- If a GitHub Release exists as a draft, publish or delete it before re-running. A release older
+  than npm `latest` is refused so an old tag cannot mark itself latest again.
+
+## 5. Publishing to npm — historical bootstrap notes
+
+The first publish (0.1.0) had to be done by hand; these notes are kept for npm account recovery, not
+for normal releases. Current releases use the tag workflow above.
 
 Two things did not go as expected the first time, so they are worth knowing before the next release:
 
@@ -118,9 +150,9 @@ first publish above is manual. Afterwards:
    - Repository: `dsh-git-activity`
    - Workflow filename: `publish.yml`
    - Environment: leave empty
-2. Release through CI from then on: `.github/workflows/publish.yml` publishes on a published
-   GitHub release (or by hand from the Actions tab) using GitHub's OIDC identity, signs the
-   package with provenance, and stores no long-lived secret.
+2. Release through CI from then on: `.github/workflows/publish.yml` publishes on a `v*` tag push
+   (or a manual dispatch against the tag ref), signs the package with provenance using GitHub's
+   OIDC identity, and stores no long-lived secret.
 
 ### Point the market entry at npm (optional)
 

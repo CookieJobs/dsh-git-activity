@@ -231,19 +231,23 @@ manage it yourself; setting `morningBrief: false` stops the plugin from recreati
 | `client.js` | Browser half: the board page, the in-Session strip, the New Session chip, and the right-sidebar detail tab |
 | `cordis.patch.yml` | The bundle patch that inserts the Host row |
 | `locale/en.json`, `locale/zh.json` | Plugin Manager title and description |
-| `market/index.json` | The plugin-market index entry, pinned to a commit |
+| `market/index.json` | The plugin-market index entry for the current npm release |
 | `scripts/check.mjs` | Repository checks: syntax, manifest wiring, locales, market index |
 | `scripts/check-dsh.mjs` | Compatibility check against the installed DSH: version and every extension point the plugin uses |
+| `scripts/release.mjs` | Local release command: verify clean `main`, test, bump, commit and tag; optional atomic push |
+| `scripts/release-ci.mjs` | Tag workflow: verify, idempotent npm publish, registry wait and GitHub Release |
 | `test/attention.test.mjs` | Unit tests for status parsing, attention state, work ledger, commit grouping and digest rendering |
 | `test/git.test.mjs` | Temp-repository integration tests for dirty/deleted files, attribution, worktrees and output stripping |
 | `test/client.test.mjs` | Dependency-free React-element smoke tests for dictionaries, attention cards, ledger and worktree UI |
 | `test/route.test.mjs` | HTTP route tests for attention snooze/resolve/clear and digest `since` handling |
+| `test/release.test.mjs` | Release safety tests: tag/version/commit checks, rerun recovery, workflow contract |
 | `docs/board*.png` | README figures, rendered from the shipped components |
 
 ```sh
 npm run check        # no dependencies required
 npm test             # node:test fixtures; needs git on PATH
 npm run check:dsh    # after a DSH upgrade: version + extension points
+npm run release -- patch   # cut a tagged release; add --push for the one-command atomic push
 ```
 
 There is nothing to build. Edit a file, then reinstall the bundle (or reload it from **Plugins**) to
