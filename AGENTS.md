@@ -64,7 +64,7 @@ npm run release -- patch --push
 ## 修改代码和验证
 
 - 这是零运行时依赖的 DSH 插件，没有构建步骤。除非用户明确要求，否则不要引入依赖、构建器或发布框架。
-- 最低验证：`npm run check` 和 `npm test`（当前 33 个测试，包含发布安全测试）。CI 在 Node 22 和 24 上跑；涉及 DSH 扩展点或升级 DSH 时再跑 `npm run check:dsh`。
+- 最低验证：`npm run check` 和 `npm test`（测试中包括发布安全测试；数量以运行时输出为准）。CI 在 Node 22 和 24 上跑；涉及 DSH 扩展点或升级 DSH 时再跑 `npm run check:dsh`。
 - 改发布脚本、工作流、market 规则、校验或失败恢复逻辑，必须同时更新 `test/release.test.mjs` 和 `docs/RELEASING.md`，并保持本文件与实际行为一致。不要只改实现而留下过期指令。
 - 改完用 `git diff --check` 并检查 `git status`；只提交本次相关文件。测试应保持无需网络/真实 npm 发布（用注入的 adapter / fake registry），真实端到端只由用户授权的版本 tag 触发。
 - 版本号的唯一来源是 `package.json`；不要在本文件或 README 里手工写死当前版本号，不要相信对话里旧的状态。
