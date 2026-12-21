@@ -4,6 +4,8 @@ A release is one local command and one push. Pushing ordinary commits to `main` 
 `v*` tag is the release gate. That gate publishes npm with Trusted Publishing (OIDC, no long-lived
 token), waits for the registry to serve the exact commit, and only then creates the GitHub Release.
 
+Agent-facing guardrails live in [AGENTS.md](../AGENTS.md); read both before changing the workflow.
+
 ## 1. Cut a release locally
 
 From a clean `main` that equals `origin/main` after fetching:
