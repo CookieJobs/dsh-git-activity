@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/CookieJobs/dsh-git-activity/actions/workflows/ci.yml/badge.svg)](https://github.com/CookieJobs/dsh-git-activity/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/dsh-git-activity?label=npm)](https://www.npmjs.com/package/dsh-git-activity)
-[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2--rc.5%2B-4f6bff)](https://github.com/CookieJobs/dsh-git-activity)
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.4%2B-4f6bff)](https://github.com/CookieJobs/dsh-git-activity)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [English](README.md) | 中文
@@ -50,8 +50,8 @@ DSH 给你的是「一个 Session」，不是「一个项目的全貌」。如�
 
 ## 环境要求
 
-- DSH **0.2.2-rc.2** 或更新（Web / 桌面客户端；这是一个 UI 插件）。插件 HTTP 路由使用 WebServer 的
-  `auth` 策略与处理函数收到的 Peer，这两者是该版本引入的。
+- DSH **0.3.0-rc.4** 或更新（Web / 桌面客户端；这是一个 UI 插件）。插件 HTTP 路由使用 WebServer 的
+  `auth` 策略与处理函数收到的 Peer。
 - `PATH` 里有 `git`。
 - 零依赖、无构建步骤：浏览器半身是普通的 `window.__ModuleLoader__` 模块，Host 半身只 import Node 内置模块。
 

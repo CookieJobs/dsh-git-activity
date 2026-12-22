@@ -236,9 +236,10 @@ diagnosed, in minutes, without devtools access.
 
 ### Keep `engines.dsh` honest
 
-State the **lowest** release the plugin actually supports, not the one you happened to test on. This
-plugin needs `>=0.2.2-rc.2` because that release introduced the route `auth` policy and the `Peer`
-argument; anything higher would lock out users for no reason.
+State the **lowest** release the plugin actually supports, not the one you happened to test on. The
+route `auth` policy and the `Peer` argument arrived in DSH 0.2.3-alpha.1, but this plugin's declared
+floor is **0.3.0-rc.4**, the release it was runtime-checked against. DSH 0.2.2 ignores `auth` and
+passes no Peer, so every route answers 401 there; the 0.2.2 line is not supported.
 
 ## Figure regeneration
 

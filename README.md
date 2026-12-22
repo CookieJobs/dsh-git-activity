@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/CookieJobs/dsh-git-activity/actions/workflows/ci.yml/badge.svg)](https://github.com/CookieJobs/dsh-git-activity/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/dsh-git-activity?label=npm)](https://www.npmjs.com/package/dsh-git-activity)
-[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2--rc.5%2B-4f6bff)](https://github.com/CookieJobs/dsh-git-activity)
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.4%2B-4f6bff)](https://github.com/CookieJobs/dsh-git-activity)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 English | [中文](README.zh.md)
@@ -54,8 +54,8 @@ beside the Projects heading restores them one by one or all at once.
 
 ## Requirements
 
-- DSH **0.2.2-rc.2** or newer (the Web / Desktop client — this is a UI plugin). Plugin HTTP routes use
-  the WebServer `auth` policy and the admitted Peer passed to handlers, which that release introduced.
+- DSH **0.3.0-rc.4** or newer (the Web / Desktop client — this is a UI plugin). Plugin HTTP routes use
+  the WebServer `auth` policy and the admitted Peer passed to handlers.
 - `git` on `PATH`.
 - No dependencies, no build step: the browser half is a plain `window.__ModuleLoader__` module and the
   Host half imports only Node built-ins.
