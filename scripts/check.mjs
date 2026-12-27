@@ -107,6 +107,7 @@ for (const file of [
   'telemetry-worker/src/index.js',
   'telemetry-worker/src/app.js',
   'telemetry-worker/src/auth.js',
+  'telemetry-worker/src/favicon.js',
   'telemetry-worker/src/smtp.js',
   'telemetry-worker/src/stats.js',
   'telemetry-worker/src/dashboard.js',

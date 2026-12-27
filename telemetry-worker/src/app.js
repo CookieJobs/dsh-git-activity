@@ -11,6 +11,7 @@ import {
   isTelemetryEvent,
 } from '../../telemetry-contract.js'
 import { dashboardHtml } from './dashboard.js'
+import { appleTouchIconBase64, faviconIcoBase64, faviconSvg } from './favicon.js'
 import {
   clearSessionCookie,
   createSession,
@@ -81,6 +82,19 @@ function htmlResponse(body) {
       'content-type': 'text/html; charset=utf-8',
       'x-frame-options': 'DENY',
       'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    }),
+  })
+}
+
+function binaryResponse(base64, contentType) {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+  return new Response(bytes, {
+    status: 200,
+    headers: securityHeaders({
+      'content-type': contentType,
+      'cache-control': 'public, max-age=86400',
     }),
   })
 }
@@ -498,6 +512,22 @@ export async function handleRequest(request, env, now = new Date(), deps = {}) {
   if (path === '/healthz') {
     if (method !== 'GET') return jsonResponse({ ok: false, error: 'method not allowed' }, 405, { allow: 'GET' })
     return jsonResponse({ ok: true, service: 'dsh-git-activity-telemetry' })
+  }
+  if (path === '/favicon.svg' || path === '/favicon.ico'
+    || path === '/apple-touch-icon.png' || path === '/robots.txt') {
+    if (method !== 'GET' && method !== 'HEAD') {
+      return textResponse('method not allowed', 405, 'text/plain; charset=utf-8', { allow: 'GET, HEAD' })
+    }
+    if (path === '/favicon.svg') {
+      return textResponse(faviconSvg, 200, 'image/svg+xml; charset=utf-8', {
+        'cache-control': 'public, max-age=86400',
+      })
+    }
+    if (path === '/favicon.ico') return binaryResponse(faviconIcoBase64, 'image/x-icon')
+    if (path === '/apple-touch-icon.png') return binaryResponse(appleTouchIconBase64, 'image/png')
+    return textResponse('User-agent: *\nDisallow: /\n', 200, 'text/plain; charset=utf-8', {
+      'cache-control': 'public, max-age=86400',
+    })
   }
   if (path === '/v1/events') {
     if (method !== 'POST') return jsonResponse({ ok: false, error: 'method not allowed' }, 405, { allow: 'POST' })

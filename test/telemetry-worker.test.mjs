@@ -171,7 +171,37 @@ test('dashboard shell exposes email login, a token fallback and privacy copy wit
   assert.match(html, /noindex, nofollow/)
   assert.match(html, /id="chartTooltip"/)
   assert.match(html, /悬停或点按柱子看数值/)
+  assert.match(html, /<link rel="icon" href="\/favicon\.svg" type="image\/svg\+xml">/)
+  assert.match(html, /<link rel="apple-touch-icon" href="\/apple-touch-icon\.png">/)
   assert.doesNotMatch(html, new RegExp(INSTALL_A))
+})
+
+test('dashboard icons and robots.txt are served with cacheable static responses', async () => {
+  const svg = await handleRequest(request('GET', '/favicon.svg'), {})
+  assert.equal(svg.status, 200)
+  assert.equal(svg.headers.get('content-type'), 'image/svg+xml; charset=utf-8')
+  assert.equal(svg.headers.get('cache-control'), 'public, max-age=86400')
+  assert.match(await svg.text(), /^<svg[^>]+viewBox="0 0 64 64"/)
+
+  const ico = await handleRequest(request('GET', '/favicon.ico'), {})
+  assert.equal(ico.status, 200)
+  assert.equal(ico.headers.get('content-type'), 'image/x-icon')
+  const icoBytes = new Uint8Array(await ico.arrayBuffer())
+  assert.deepEqual([...icoBytes.slice(0, 4)], [0, 0, 1, 0])
+
+  const touch = await handleRequest(request('GET', '/apple-touch-icon.png'), {})
+  assert.equal(touch.status, 200)
+  assert.equal(touch.headers.get('content-type'), 'image/png')
+  const pngBytes = new Uint8Array(await touch.arrayBuffer())
+  assert.deepEqual([...pngBytes.slice(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10])
+
+  const robots = await handleRequest(request('GET', '/robots.txt'), {})
+  assert.equal(robots.status, 200)
+  assert.match(await robots.text(), /User-agent: \*\nDisallow: \//)
+
+  const rejected = await handleRequest(request('POST', '/favicon.svg'), {})
+  assert.equal(rejected.status, 405)
+  assert.equal(rejected.headers.get('allow'), 'GET, HEAD')
 })
 
 test('embedded dashboard script keeps its six-digit code checks after template evaluation', () => {
