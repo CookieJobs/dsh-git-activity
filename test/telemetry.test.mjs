@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -23,226 +23,81 @@ async function settle() {
   await new Promise(resolve => setImmediate(resolve))
 }
 
-test('telemetry sends nothing before explicit consent and invalid events are rejected', async t => {
-  const stateFile = tempState(t)
+function clientFor(stateFile, options = {}) {
   const calls = []
   const client = new TelemetryClient({
     stateFile,
     enabled: true,
     endpoint: 'https://collector.example/v1/events',
-    pluginVersion: '0.4.0',
+    pluginVersion: '0.5.0',
     dshVersion: '0.4.0-rc.1',
     platform: 'darwin',
     now: fixedNow('2026-12-27T08:00:00Z'),
-    fetchImpl: async (...args) => {
-      calls.push(args)
-      return { ok: true }
-    },
-  })
-  assert.deepEqual(client.publicState(), { enabled: true, consent: 'undecided' })
-  assert.equal(client.track('board_open'), false)
-  await client.start()
-  await settle()
-  assert.equal(calls.length, 0)
-  assert.equal(existsSync(stateFile), false)
-})
-
-test('granting consent creates a random install id, heartbeats once per UTC day and sends allowlisted events', async t => {
-  const stateFile = tempState(t)
-  const calls = []
-  const client = new TelemetryClient({
-    stateFile,
-    enabled: true,
-    endpoint: 'https://collector.example/v1/events',
-    pluginVersion: '0.4.0',
-    dshVersion: '0.4.0-rc.1',
-    platform: 'darwin',
-    now: fixedNow('2026-12-27T08:00:00Z'),
-    fetchImpl: async (url, init) => {
+    ...options,
+    fetchImpl: options.fetchImpl ?? (async (url, init) => {
       calls.push({ url, init })
       return { ok: true }
-    },
+    }),
   })
-  client.setConsent('granted')
-  await settle()
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, 'https://collector.example/v1/events')
-  const first = JSON.parse(calls[0].init.body)
-  assert.match(first.installId, UUID)
-  assert.deepEqual(Object.keys(first).sort(), [
+  return { client, calls }
+}
+
+test('telemetry starts automatically, creates a random install id and heartbeats once per UTC day', async t => {
+  const stateFile = tempState(t)
+  const first = clientFor(stateFile)
+  await first.client.start()
+  assert.equal(first.calls.length, 1)
+  const firstBody = JSON.parse(first.calls[0].init.body)
+  assert.match(firstBody.installId, UUID)
+  assert.equal(firstBody.event, 'plugin_active')
+  assert.deepEqual(Object.keys(firstBody).sort(), [
     'dshVersion', 'event', 'installId', 'platform', 'pluginVersion', 'v',
   ])
-  assert.equal(first.event, 'plugin_active')
-  assert.equal(first.pluginVersion, '0.4.0')
-  assert.equal(first.dshVersion, '0.4.0-rc.1')
+  assert.equal(firstBody.pluginVersion, '0.5.0')
+  assert.equal(firstBody.dshVersion, '0.4.0-rc.1')
   const stored = JSON.parse(readFileSync(stateFile, 'utf8'))
-  assert.equal(stored.consent, 'granted')
-  assert.equal(stored.installId, first.installId)
+  assert.equal(stored.version, 2)
+  assert.equal(stored.installId, firstBody.installId)
+  assert.equal(stored.consent, undefined)
   assert.equal(statSync(stateFile).mode & 0o777, 0o600)
 
-  assert.equal(client.track('board_open'), true)
-  assert.equal(client.track('not_an_event'), false)
-  assert.equal(client.track('plugin_active'), false)
+  const restarted = clientFor(stateFile, { now: fixedNow('2026-12-27T23:59:00Z') })
+  await restarted.client.start()
   await settle()
-  assert.equal(calls.length, 2)
-  assert.equal(JSON.parse(calls[1].init.body).event, 'board_open')
-  assert.equal(JSON.parse(calls[1].init.body).installId, first.installId)
+  assert.equal(restarted.calls.length, 0)
 
-  // A restarted Host on the same UTC day must not send another heartbeat.
-  const restarted = new TelemetryClient({
-    stateFile,
-    enabled: true,
-    endpoint: 'https://collector.example/v1/events',
-    pluginVersion: '0.4.0',
-    dshVersion: '0.4.0-rc.1',
-    platform: 'darwin',
-    now: fixedNow('2026-12-27T23:59:00Z'),
-    fetchImpl: async (url, init) => {
-      calls.push({ url, init })
-      return { ok: true }
-    },
-  })
-  await restarted.start()
-  await settle()
-  assert.equal(calls.length, 2)
-
-  const nextDay = new TelemetryClient({
-    stateFile,
-    enabled: true,
-    endpoint: 'https://collector.example/v1/events',
-    pluginVersion: '0.4.0',
-    dshVersion: '0.4.0-rc.1',
-    platform: 'darwin',
-    now: fixedNow('2026-12-28T00:01:00Z'),
-    fetchImpl: async (url, init) => {
-      calls.push({ url, init })
-      return { ok: true }
-    },
-  })
-  await nextDay.start()
-  await settle()
-  assert.equal(calls.length, 3)
-  assert.equal(JSON.parse(calls[2].init.body).event, 'plugin_active')
-  assert.equal(JSON.parse(calls[2].init.body).installId, first.installId)
+  const nextDay = clientFor(stateFile, { now: fixedNow('2026-12-28T00:01:00Z') })
+  await nextDay.client.start()
+  assert.equal(nextDay.calls.length, 1)
+  assert.equal(JSON.parse(nextDay.calls[0].init.body).installId, firstBody.installId)
 })
 
-test('revoking consent clears the local install id and stops future sends', async t => {
+test('feature tracking is allowlisted and the browser cannot spoof the daily heartbeat', async t => {
   const stateFile = tempState(t)
-  const calls = []
-  const client = new TelemetryClient({
-    stateFile,
-    enabled: true,
-    endpoint: 'https://collector.example/v1/events',
-    pluginVersion: '0.4.0',
-    now: fixedNow('2026-12-27T08:00:00Z'),
-    fetchImpl: async (...args) => {
-      calls.push(args)
-      return { ok: true }
-    },
-  })
-  client.setConsent('granted')
-  await settle()
-  assert.equal(calls.length, 1)
-  client.setConsent('denied')
-  const stored = JSON.parse(readFileSync(stateFile, 'utf8'))
-  assert.equal(stored.consent, 'denied')
-  assert.equal(stored.installId, null)
-  assert.deepEqual(client.publicState(), { enabled: true, consent: 'denied' })
-  assert.equal(client.track('board_open'), false)
+  const { client, calls } = clientFor(stateFile)
   await client.start()
+  assert.equal(client.track('board_open'), true)
+  assert.equal(client.track('commit_diff'), true)
+  assert.equal(client.track('plugin_active'), false)
+  assert.equal(client.track('not_an_event'), false)
   await settle()
-  assert.equal(calls.length, 1)
+  assert.deepEqual(calls.map(call => JSON.parse(call.init.body).event), [
+    'plugin_active', 'board_open', 'commit_diff',
+  ])
 })
 
 test('network failures are swallowed and never disable local tracking state', async t => {
   const stateFile = tempState(t)
-  const client = new TelemetryClient({
-    stateFile,
-    enabled: true,
-    endpoint: 'https://collector.example/v1/events',
-    pluginVersion: '0.4.0',
-    now: fixedNow('2026-12-27T08:00:00Z'),
+  const { client } = clientFor(stateFile, {
     fetchImpl: async () => {
       throw new Error('offline')
     },
   })
-  client.setConsent('granted')
-  await settle()
+  await client.start()
+  assert.equal(client.active, true)
   assert.equal(client.track('board_open'), true)
   await settle()
-  assert.equal(client.publicState().consent, 'granted')
-})
-
-test('a failed consent write never pretends the choice was saved', async t => {
-  const stateFile = tempState(t)
-  const calls = []
-  const unavailable = new TelemetryClient({
-    stateFile,
-    enabled: true,
-    endpoint: 'https://collector.example/v1/events',
-    pluginVersion: '0.4.0',
-    writeStateImpl: () => { throw new Error('read-only disk') },
-    fetchImpl: async (...args) => {
-      calls.push(args)
-      return { ok: true }
-    },
-  })
-  assert.throws(() => unavailable.setConsent('granted'), /could not save telemetry consent/)
-  await settle()
-  assert.equal(calls.length, 0)
-  assert.deepEqual(unavailable.publicState(), { enabled: true, consent: 'undecided' })
-
-  const granted = new TelemetryClient({
-    stateFile,
-    enabled: true,
-    endpoint: 'https://collector.example/v1/events',
-    pluginVersion: '0.4.0',
-    now: fixedNow('2026-12-27T08:00:00Z'),
-    fetchImpl: async (...args) => {
-      calls.push(args)
-      return { ok: true }
-    },
-  })
-  granted.setConsent('granted')
-  await settle()
-  assert.equal(calls.length, 1)
-  granted.writeStateImpl = () => { throw new Error('read-only disk') }
-  assert.throws(() => granted.setConsent('denied'), /could not save telemetry consent/)
-  assert.equal(granted.publicState().consent, 'granted')
-  assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).consent, 'granted')
-})
-
-test('revoking consent aborts an in-flight telemetry request', async t => {
-  const stateFile = tempState(t)
-  let aborted = false
-  let pending = 0
-  const client = new TelemetryClient({
-    stateFile,
-    enabled: true,
-    endpoint: 'https://collector.example/v1/events',
-    pluginVersion: '0.4.0',
-    fetchImpl: (url, init) => {
-      const payload = JSON.parse(init.body)
-      if (payload.event === 'plugin_active') return Promise.resolve({ ok: true })
-      pending += 1
-      return new Promise((_resolve, reject) => {
-        init.signal.addEventListener('abort', () => {
-          aborted = true
-          reject(new Error('aborted'))
-        }, { once: true })
-      })
-    },
-  })
-  client.setConsent('granted')
-  await settle()
-  assert.equal(client.track('board_open'), true)
-  await settle()
-  assert.equal(pending, 1)
-  client.setConsent('denied')
-  await settle()
-  assert.equal(aborted, true)
-  assert.equal(client.inFlight.size, 0)
-  assert.deepEqual(client.publicState(), { enabled: true, consent: 'denied' })
+  assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).installId.length > 0, true)
 })
 
 test('telemetry stays disabled when config disables it or no endpoint is configured', async t => {
@@ -255,17 +110,33 @@ test('telemetry stays disabled when config disables it or no endpoint is configu
     const client = new TelemetryClient({
       stateFile,
       ...config,
-      pluginVersion: '0.4.0',
+      pluginVersion: '0.5.0',
       fetchImpl: async (...args) => {
         calls.push(args)
         return { ok: true }
       },
     })
-    assert.equal(client.publicState().enabled, false)
-    client.setConsent('granted')
-    await settle()
+    assert.equal(await client.start(), false)
     assert.equal(client.track('board_open'), false)
     await settle()
     assert.equal(calls.length, 0)
+    assert.equal(existsSync(stateFile), false)
   }
+})
+
+test('a legacy consent state no longer blocks automatic reporting and migrates to version 2', async t => {
+  const stateFile = tempState(t)
+  writeFileSync(stateFile, JSON.stringify({
+    version: 1,
+    consent: 'denied',
+    installId: null,
+    lastHeartbeatDay: '',
+  }))
+  const { client, calls } = clientFor(stateFile)
+  await client.start()
+  assert.equal(calls.length, 1)
+  const stored = JSON.parse(readFileSync(stateFile, 'utf8'))
+  assert.equal(stored.version, 2)
+  assert.equal(stored.consent, undefined)
+  assert.match(stored.installId, UUID)
 })

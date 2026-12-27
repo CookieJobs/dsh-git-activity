@@ -785,7 +785,7 @@ function clampInt(value, fallback, min, max) {
 
 /**
  * 归一化匿名统计配置。`telemetry: false` 或 `telemetry.enabled: false` 会完全
- * 关闭询问和发送；endpoint 只接受 HTTPS（本机回环 HTTP 供测试）。
+ * 关闭发送；endpoint 只接受 HTTPS（本机回环 HTTP 供测试）。
  */
 function normalizeTelemetry(raw) {
   if (raw === false) return { enabled: false, endpoint: '' }
@@ -2717,7 +2717,7 @@ function createRouteHandler(ctx, loadBoard, loadProject, options, loadDigestBoar
       const relative = url.pathname.slice(ROUTE_PREFIX.length).replace(/^\/+/, '')
       const known = new Set([
         '', 'board', 'hidden', 'project', 'seen', 'commit', 'digest', 'attention',
-        'telemetry', 'telemetry/consent', 'telemetry/event',
+        'telemetry/event',
       ])
       if (!known.has(relative)) {
         sendJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: `no route for ${url.pathname}` } })
@@ -2736,36 +2736,6 @@ function createRouteHandler(ctx, loadBoard, loadProject, options, loadDigestBoar
         }
       }
 
-      if (req.method === 'GET' && relative === 'telemetry') {
-        let state = { enabled: false, consent: 'undecided' }
-        try {
-          if (telemetry !== undefined && telemetry !== null
-            && typeof telemetry.publicState === 'function') {
-            state = telemetry.publicState()
-          }
-        } catch {
-          // 使用上面的保守默认值。
-        }
-        sendJson(res, 200, { ok: true, telemetry: state })
-        return
-      }
-      if (req.method === 'POST' && relative === 'telemetry/consent') {
-        const body = await readJsonBody(req)
-        const choice = body !== null && typeof body === 'object' ? body.choice : undefined
-        if (choice !== 'granted' && choice !== 'denied') {
-          sendJson(res, 400, {
-            ok: false,
-            error: { code: 'BAD_REQUEST', message: 'choice 必须是 granted 或 denied' },
-          })
-          return
-        }
-        let state = { enabled: false, consent: 'undecided' }
-        if (telemetry !== undefined && telemetry !== null && typeof telemetry.setConsent === 'function') {
-          state = telemetry.setConsent(choice)
-        }
-        sendJson(res, 200, { ok: true, telemetry: state })
-        return
-      }
       if (req.method === 'POST' && relative === 'telemetry/event') {
         const body = await readJsonBody(req)
         const event = body !== null && typeof body === 'object' ? body.event : undefined

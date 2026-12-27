@@ -1,14 +1,17 @@
 /**
- * Opt-in telemetry for dsh-git-activity.
+ * Anonymous usage telemetry for dsh-git-activity.
+ *
+ * The plugin reports automatically when enabled (the default). Operators can
+ * disable it with `telemetry: false` / `telemetry.enabled: false`.
  *
  * Privacy contract:
- *   - No network request is made while consent is undecided or denied.
- *   - The install id is a random UUID generated locally after consent. It is
- *     never derived from a machine id, account, hostname or repository.
+ *   - The install id is a random UUID generated locally. It is never derived
+ *     from a machine id, account, hostname, repository or Session.
  *   - Payloads carry only the install id, the event name, plugin/DSH version,
  *     a coarse platform string and a schema version. The collector assigns the
  *     UTC day itself.
- *   - Revoking consent clears the local install id and stops future sends.
+ *   - Repository names, paths, commits, branches, Session titles, prompts and
+ *     file contents are never read into a telemetry payload.
  *   - All network failures are swallowed: telemetry must never affect the
  *     product or write to its logs.
  *
@@ -20,18 +23,16 @@ import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from '
 import { dirname } from 'node:path'
 
 import {
-  isTelemetryFeature,
   isTelemetryEvent,
+  isTelemetryFeature,
   TELEMETRY_SCHEMA_VERSION,
 } from './telemetry-contract.js'
 
-const CONSENT_VALUES = new Set(['undecided', 'granted', 'denied'])
-const STATE_VERSION = 1
+const STATE_VERSION = 2
 
 function emptyState() {
   return {
     version: STATE_VERSION,
-    consent: 'undecided',
     installId: null,
     lastHeartbeatDay: '',
   }
@@ -40,9 +41,9 @@ function emptyState() {
 function cleanState(raw) {
   const state = emptyState()
   if (raw === null || typeof raw !== 'object') return state
-  if (typeof raw.consent === 'string' && CONSENT_VALUES.has(raw.consent)) {
-    state.consent = raw.consent
-  }
+  // Version 1 stored a consent choice. Version 2 collects by default and only
+  // keeps the random install id plus heartbeat day; older opt-in ids are kept,
+  // while an old undecided/denied state simply becomes active.
   if (typeof raw.installId === 'string' && raw.installId !== '') state.installId = raw.installId
   if (typeof raw.lastHeartbeatDay === 'string') state.lastHeartbeatDay = raw.lastHeartbeatDay
   return state
@@ -77,17 +78,16 @@ function utcDay(nowMs) {
 }
 
 /**
- * Local consent + sender state for one installation.
+ * Local identity + sender state for one installation.
  *
- * The class is deliberately independent of DSH services so it can be tested
- * with a fake fetch and used from `apply()`. Calls never throw during normal
- * plugin operation except `setConsent()` rejecting an invalid choice.
+ * The class is independent of DSH services so tests can inject a fake fetch
+ * and write target. Network failures never throw back into the product.
  */
 export class TelemetryClient {
   /**
    * @param {object} options
    * @param {string} options.stateFile Absolute path to the local state file.
-   * @param {boolean} [options.enabled] Config kill switch.
+   * @param {boolean} [options.enabled] Config kill switch (default true).
    * @param {string} [options.endpoint] Collector endpoint (`.../v1/events`).
    * @param {string} [options.pluginVersion]
    * @param {string | null} [options.dshVersion]
@@ -98,7 +98,7 @@ export class TelemetryClient {
    */
   constructor({
     stateFile,
-    enabled = false,
+    enabled = true,
     endpoint = '',
     pluginVersion = '',
     dshVersion = null,
@@ -118,7 +118,6 @@ export class TelemetryClient {
     this.now = typeof now === 'function' ? now : () => Date.now()
     this.writeStateImpl = typeof writeStateImpl === 'function' ? writeStateImpl : writeState
     this.timeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 4000
-    this.inFlight = new Set()
     this.state = readState(stateFile)
   }
 
@@ -126,62 +125,20 @@ export class TelemetryClient {
     return this.enabled
       && this.endpoint !== ''
       && this.fetchImpl !== null
-      && this.state.consent === 'granted'
       && typeof this.state.installId === 'string'
       && this.state.installId !== ''
   }
 
-  /** Safe to expose to the authenticated Web client; contains no install id. */
-  publicState() {
-    return {
-      enabled: this.enabled && this.endpoint !== '' && this.fetchImpl !== null,
-      consent: this.state.consent,
-    }
-  }
-
-  /** Grant or revoke consent. Invalid values are rejected before touching disk. */
-  setConsent(choice) {
-    if (choice !== 'granted' && choice !== 'denied') {
-      const error = new Error('consent must be "granted" or "denied"')
-      error.status = 400
-      throw error
-    }
-    let next
-    if (choice === 'denied') {
-      next = {
-        ...emptyState(),
-        consent: 'denied',
-      }
-    } else {
-      next = { ...this.state, consent: 'granted' }
-      if (typeof next.installId !== 'string' || next.installId === '') {
-        next.installId = randomUUID()
-        next.lastHeartbeatDay = ''
-      }
-    }
+  ensureInstallId() {
+    if (typeof this.state.installId === 'string' && this.state.installId !== '') return
+    this.state.installId = randomUUID()
+    this.state.lastHeartbeatDay = ''
     try {
-      this.writeStateImpl(this.stateFile, next)
-    } catch (error) {
-      // Do not claim a privacy choice was saved when it was not.
-      const failure = new Error('could not save telemetry consent')
-      failure.status = 500
-      failure.cause = error
-      throw failure
+      this.writeStateImpl(this.stateFile, this.state)
+    } catch {
+      // Keep the in-memory id for this run; the next run may use a new id if
+      // the filesystem is unavailable. Telemetry must not break the product.
     }
-    if (choice === 'denied') {
-      this.state = next
-      this.abortInFlight()
-      return this.publicState()
-    }
-    this.state = next
-    void this.heartbeatIfNeeded()
-    return this.publicState()
-  }
-
-  /** Abort requests that have not completed yet after consent is revoked. */
-  abortInFlight() {
-    for (const controller of this.inFlight) controller.abort()
-    this.inFlight.clear()
   }
 
   /**
@@ -203,8 +160,8 @@ export class TelemetryClient {
   }
 
   /**
-   * Record an allowlisted feature event. Unknown events and inactive consent
-   * are ignored, never reported. The network call is fire-and-forget.
+   * Record an allowlisted feature event. Unknown events are ignored and never
+   * reported. The network call is fire-and-forget.
    * @param {string} event
    * @returns {boolean} whether the event was accepted for delivery
    */
@@ -214,8 +171,12 @@ export class TelemetryClient {
     return true
   }
 
-  /** Start the Host half. Does nothing until the user has consented. */
+  /** Start the Host half: create a local id if needed, then send today's heartbeat. */
   start() {
+    if (!this.enabled || this.endpoint === '' || this.fetchImpl === null) {
+      return Promise.resolve(false)
+    }
+    this.ensureInstallId()
     return this.heartbeatIfNeeded()
   }
 
@@ -232,7 +193,6 @@ export class TelemetryClient {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
     if (typeof timer.unref === 'function') timer.unref()
-    this.inFlight.add(controller)
     try {
       const response = await this.fetchImpl(this.endpoint, {
         method: 'POST',
@@ -245,7 +205,6 @@ export class TelemetryClient {
       return false
     } finally {
       clearTimeout(timer)
-      this.inFlight.delete(controller)
     }
   }
 }

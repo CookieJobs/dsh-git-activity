@@ -151,7 +151,7 @@ test('stats calculate activation, distinct feature usage and D1/D7/D30 return ra
   assert.match(report, /不等于真实人数/)
   assert.match(report, /DSH 版本/)
   assert.match(report, /平台/)
-  assert.match(buildMarkdown(), /还没有收到开启匿名统计的安装上报/)
+  assert.match(buildMarkdown(), /还没有收到匿名安装事件/)
 })
 
 function buildMarkdown() {

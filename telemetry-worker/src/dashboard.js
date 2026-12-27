@@ -182,7 +182,7 @@ export function dashboardHtml() {
     <div>
       <p class="eyebrow">DSH PLUGIN TELEMETRY</p>
       <h1 id="pageTitle" tabindex="-1">dsh-git-activity 使用统计</h1>
-      <p class="lede">按匿名安装估算的活跃、留存和功能使用。数据由插件在用户明确同意后上报；公共接收端无法验证同意，也可能混入伪造请求，不能当作真实用户数。</p>
+      <p class="lede">按匿名安装估算的活跃、留存和功能使用。数据由插件自动上报最小化匿名事件；公共接收端无法验证来源，也可能混入伪造请求，不能当作真实用户数。</p>
     </div>
     <div class="top-actions">
       <button id="refresh" class="ghost" type="button" hidden>刷新</button>
@@ -207,7 +207,7 @@ export function dashboardHtml() {
     </div>
     <section id="empty" class="panel empty" hidden>
       <h2>还没有收到数据</h2>
-      <p>插件默认不发送任何数据。只有用户在看板中明确选择“开启匿名统计”后，才会开始上报匿名心跳与功能事件。刚开启可能需要等待；若数日后仍为 0，请确认插件端上报地址指向当前服务，并点击右上角刷新。</p>
+      <p>还没有收到匿名事件。新版插件会自动上报最小化匿名心跳与功能事件，无需用户操作；刚发布可能需要等待升级。若数日后仍为 0，请确认插件端配置没有关闭统计且上报地址指向当前服务，并点击右上角刷新。</p>
     </section>
     <div id="data">
       <div class="metrics" id="metrics"></div>

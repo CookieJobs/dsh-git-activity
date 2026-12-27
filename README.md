@@ -15,7 +15,7 @@ committed by DSH agents, other agents, your editor or your own terminal all land
 It then adds the part a commit graph cannot give you: an attention list for work that is stuck,
 an Agent work ledger for uncommitted files touched by DSH Sessions, and read-only worktree context.
 
-The core stays local. The only optional network feature is anonymous usage telemetry, which sends **nothing by default** and requires an explicit opt-in on the board (see [Anonymous usage telemetry and privacy](#anonymous-usage-telemetry-and-privacy)).
+The core stays local. The only network feature is **default-on** anonymous usage telemetry; users do nothing special, and it can be disabled in configuration (see [Anonymous usage telemetry and privacy](#anonymous-usage-telemetry-and-privacy)).
 
 ![The activity board: an overview strip, one row per project with its branch, uncommitted count, daily commit histogram and latest commit, and a merged commit timeline across all repositories](docs/board.png)
 
@@ -131,7 +131,7 @@ Defaults live in `cordis.patch.yml`. To change them, override the same row id in
 | `morningBrief` | off | Create a daily digest task; see below |
 | `backfillSessions` | `150` | Sessions scanned once at startup to rebuild Session attribution from logs |
 | `backfillDays` | `90` | How far back that scan looks |
-| `telemetry.enabled` | `true` | Whether to show the default-collapsed anonymous telemetry disclosure in the board footer; `false` hides it and disables all sends |
+| `telemetry.enabled` | `true` | Whether to automatically send minimized anonymous telemetry; `false` disables all sends |
 | `telemetry.endpoint` | Built-in official collector | Override when self-hosting the anonymous telemetry collector; see [privacy notes](docs/TELEMETRY.md) |
 
 ```yaml
@@ -177,13 +177,12 @@ manage it yourself; setting `morningBrief: false` stops the plugin from recreati
 
 ## Anonymous usage telemetry and privacy
 
-To understand which capabilities are actually used and whether installations return, the plugin offers **optional** anonymous telemetry:
+To understand which capabilities are actually used and whether installations return, the plugin reports minimized anonymous telemetry automatically:
 
-- **Nothing is sent by default, and there is no popup.** The board footer has only a default-collapsed **Anonymous stats: off** disclosure; nothing is sent unless the user actively expands it and clicks **Share anonymous stats**. Setting `telemetry: false` hides the disclosure and disables all sending completely.
-- After consent, the Host generates a random install id and sends only plugin/DSH versions, a coarse platform, allowlisted feature events and at most one heartbeat per day. It does **not** send repository names or paths, commits, branches, Session titles, prompts or file contents.
-- The footer control can turn it off at any time. Turning it off clears the local install id and stops future sends; anonymous rows already received are not automatically deleted.
+- **On by default, with no popup or user action.** Normal plugin use is enough. On first start the Host generates a random install id and sends plugin/DSH versions, a coarse platform, allowlisted feature events and at most one heartbeat per day. It does **not** send repository names or paths, commits, branches, Session titles, prompts or file contents.
+- To opt out, set `telemetry: false` (or `telemetry.enabled: false`) in the profile configuration; existing anonymous rows are not deleted automatically.
 - The default collector is the official Cloudflare Pages Functions + D1 deployment operated by the project maintainer. Override `telemetry.endpoint` to self-host in your own account. The private dashboard requires an admin token, and no third-party analytics platform is involved.
-- This is neither a download count nor a count of real people: it includes installations that were ever reported by the plugin after opt-in. The public collector cannot verify consent, so forged requests may pollute the numbers; reinstalls or turning statistics back on create new records, and turning it off does not delete historical anonymous rows. Treat small-sample retention and feature shares cautiously.
+- This is neither a download count nor a count of real people: it includes anonymous installations automatically reported by the plugin. The public collector cannot verify origins, so forged requests may pollute the numbers; reinstalls create new records, and turning telemetry off does not delete historical anonymous rows. Treat small-sample retention and feature shares cautiously.
 
 See [docs/TELEMETRY.md](docs/TELEMETRY.md) for exact fields, the event allowlist, retention definitions and viewing instructions; deployment is documented in [telemetry-worker/README.md](telemetry-worker/README.md).
 
@@ -191,7 +190,7 @@ See [docs/TELEMETRY.md](docs/TELEMETRY.md) for exact fields, the event allowlist
 
 - **Read-only.** Only `rev-parse`, `status`, `log`, `rev-list`, `worktree list` and
   `branch --merged` run, always with `--no-optional-locks`, so the plugin never writes to a repository
-  and never fights another agent for `index.lock`. Repository and Git data stay local; the only optional external communication is the default-off anonymous telemetry described above.
+  and never fights another agent for `index.lock`. Repository and Git data stay local; the only network behavior is the default-on, config-disableable anonymous telemetry described above.
 - **Git on `PATH` is required.** When it is missing or a command times out, the affected card shows the
   error instead of pretending there are zero commits.
 - **A workspace inside a larger repository is not counted.** Only repositories at or under the
@@ -245,7 +244,7 @@ See [docs/TELEMETRY.md](docs/TELEMETRY.md) for exact fields, the event allowlist
 | --- | --- |
 | `index.js` | Host half: scans workspaces with Git, serves `/git-activity/api/*` behind the GUI's own connection gate, registers the `git_activity` tool |
 | `client.js` | Browser half: the board page, the in-Session strip, the New Session chip, and the right-sidebar detail tab |
-| `telemetry.js`, `telemetry-contract.js` | Optional anonymous telemetry: local consent state, random install id, sender and shared allowlist |
+| `telemetry.js`, `telemetry-contract.js` | Default-on anonymous telemetry: random install id, sender and shared allowlist |
 | `telemetry-worker/` | Optional Cloudflare Pages Functions / Worker + D1 collector, private dashboard and deployment notes |
 | `cordis.patch.yml` | The bundle patch that inserts the Host row |
 | `locale/en.json`, `locale/zh.json` | Plugin Manager title and description |
@@ -260,7 +259,7 @@ See [docs/TELEMETRY.md](docs/TELEMETRY.md) for exact fields, the event allowlist
 | `test/client.test.mjs` | Dependency-free React-element smoke tests for dictionaries, attention cards, ledger and worktree UI |
 | `test/route.test.mjs` | HTTP route tests for attention snooze/resolve/clear and digest `since` handling |
 | `test/release.test.mjs` | Release safety tests: tag/version/commit checks, rerun recovery, workflow contract |
-| `test/telemetry.test.mjs`, `test/telemetry-worker.test.mjs` | Consent gate, allowlisted events, Worker auth, D1 writes and retention calculations |
+| `test/telemetry.test.mjs`, `test/telemetry-worker.test.mjs` | Automatic start, allowlisted events, Worker auth, D1 writes and retention calculations |
 | `docs/TELEMETRY.md`, `docs/TELEMETRY.zh.md` | Telemetry fields, privacy boundary, retention definitions and viewing instructions |
 | `docs/board*.png` | README figures, rendered from the shipped components |
 

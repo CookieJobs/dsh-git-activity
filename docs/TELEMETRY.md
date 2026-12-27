@@ -2,16 +2,15 @@
 
 [中文](TELEMETRY.zh.md) | English
 
-The core of dsh-git-activity (reading local Git, the board, Agent tools and digests) does not need the network. The only optional network behavior is anonymous usage statistics: **nothing is sent by default**, and collection starts only after the user explicitly opts in from the board.
+The core of dsh-git-activity (reading local Git, the board, Agent tools and digests) does not need the network. The only network behavior is default-on anonymous usage statistics: users just use the plugin normally, with no authorization, click or form required. It can be disabled completely in configuration.
 
-## What the user sees
+## Behavior and privacy control
 
-- The board never shows a popup or consent page. Its footer has only a default-collapsed **Anonymous stats: off** disclosure; if a user never expands or clicks it, nothing is sent.
-- Expanding it shows the full field explanation and a **Share anonymous stats** button. After opting in the summary reads **Anonymous stats: on**, and expanding it again enables turning it off.
-- The choice is stored in `$DSH_HOME/git-activity/telemetry.json` (default `~/.dsh/git-activity/telemetry.json`, mode 0600). Granting consent creates a random UUID install id; declining clears the local install id and stops future sends.
-- Anonymous rows already received by the collector are not automatically deleted when consent is revoked; they contain no repository, path, commit or Session content.
+- There is no popup, authorization page or telemetry switch in the board, sidebar or plugin settings. Users take no action; normal plugin use automatically reports minimized anonymous events.
+- On first start, `$DSH_HOME/git-activity/telemetry.json` (default `~/.dsh/git-activity/telemetry.json`, mode 0600) receives a random UUID install id. At most one heartbeat is sent per day, along with allowlisted feature events.
+- To opt out, set `telemetry: false` (or `telemetry.enabled: false`) in the profile configuration. Anonymous rows already received are not deleted automatically; they contain no repository, path, commit or Session content.
+- Starting with the automatic-reporting version, manual consent choices written by 0.4.x no longer act as a switch; configuration alone decides whether anything is sent.
 
-Setting `telemetry: false` (or `telemetry.enabled: false`) hides this footer setting completely and disables all collection.
 
 ## What is collected
 
@@ -46,7 +45,7 @@ The exact event allowlist lives in [telemetry-contract.js](../telemetry-contract
 - **Engaged install**: at least one non-heartbeat event in the last 30 days.
 - **Feature usage**: distinct installs per day; the dashboard also keeps trigger counts, which are not user counts.
 - **Retention**: per anonymous install. D1 means active again one day after first seen; D7 / D30 mean active again within days 1–7 / 1–30 after first seen. Small samples are noisy.
-- These numbers include **installations that were ever reported by the plugin after the user explicitly opted in**. They are not a count of unique people. The public collector cannot verify that a request really came from a consenting plugin, so forged requests can pollute the statistics. Reinstalls and switching telemetry off and on again create new install records; turning telemetry off does not delete historical anonymous rows, so historical totals and retention may still include them.
+- These numbers include **anonymous installations that were automatically reported by the plugin**. They are not a count of unique people. The public collector cannot verify request origins, so forged requests can pollute the statistics. Reinstalls create new install records; turning telemetry off does not delete historical anonymous rows, so historical totals and retention may still include them.
 - The default collector is the official endpoint operated by the project maintainer. Override `telemetry.endpoint` to self-host and keep data in your own Cloudflare account.
 
 ## Where to view it
@@ -69,7 +68,7 @@ Maintainer deployment steps are in [telemetry-worker/README.md](../telemetry-wor
     - id: git-activity
       name: 'dsh-git-activity'
       config:
-        # Disable the prompt and all collection:
+        # Disable anonymous telemetry completely:
         # telemetry: false
         telemetry:
           enabled: true

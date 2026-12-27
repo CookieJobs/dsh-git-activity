@@ -186,15 +186,6 @@ window.__ModuleLoader__.load({
       'foot.duration': 'scan took {ms} ms',
       'foot.cached': 'from cache',
       'foot.stale': 'refreshing…',
-      'telemetry.body': 'Off by default — nothing is sent unless you choose to turn it on. When enabled, it sends a random install ID, plugin and DSH versions, your platform type (e.g. macOS/Linux/Windows), at most one daily heartbeat, and which features are used. It never sends repository names, paths, commits, branches, Session titles or file contents. Turning it off stops future sends; anonymous records already received are kept.',
-      'telemetry.allow': 'Share anonymous stats',
-      'telemetry.disable': 'Anonymous stats: on · turn off',
-      'telemetry.summaryOn': 'Anonymous stats: on',
-      'telemetry.summaryOff': 'Anonymous stats: off',
-      'telemetry.saving': 'Saving…',
-      'telemetry.loadFailed': 'Could not read anonymous stats settings.',
-      'telemetry.saveFailed': 'Could not save the setting. Please try again.',
-      'telemetry.retry': 'Retry',
     }
 
     const ZH = {
@@ -350,15 +341,6 @@ window.__ModuleLoader__.load({
       'foot.duration': '本次扫描耗时 {ms} ms',
       'foot.cached': '来自缓存',
       'foot.stale': '正在刷新…',
-      'telemetry.body': '默认关闭；在你选择开启前不会发送任何数据。开启后只发送随机安装 ID、插件和 DSH 版本、平台类型（如 macOS/Linux/Windows）、每天最多一次心跳，以及用到了哪些功能。不会发送仓库名、路径、提交、分支、会话标题或文件内容。关闭会停止后续发送，此前已收到的匿名记录仍会保留。',
-      'telemetry.allow': '开启匿名统计',
-      'telemetry.disable': '匿名统计：已开启 · 关闭',
-      'telemetry.summaryOn': '匿名统计：开启',
-      'telemetry.summaryOff': '匿名统计：关闭',
-      'telemetry.saving': '正在保存…',
-      'telemetry.loadFailed': '无法读取匿名统计设置。',
-      'telemetry.saveFailed': '设置保存失败，请重试。',
-      'telemetry.retry': '重试',
     }
 
     // ---------------------------------------------------------------- 本地化
@@ -780,28 +762,6 @@ window.__ModuleLoader__.load({
 
 .ga-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
 
-/* ---- 匿名统计：页脚可折叠设置，不做首次弹窗或授权页 ---- */
-.ga-privacy-details { font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
-.ga-privacy-details > summary {
-  cursor: pointer; list-style-position: inside; padding: 6px 0; min-height: 32px; outline-offset: 2px;
-}
-.ga-privacy-details > summary:hover { color: var(--ga-text); }
-.ga-privacy-details > summary:focus-visible { outline: 2px solid var(--ga-accent); border-radius: 4px; }
-.ga-privacy-panel {
-  display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding: 10px 12px;
-  border: 1px solid var(--ga-card-stroke); border-radius: var(--ga-radius-sm);
-  background: var(--ga-card-fill);
-}
-.ga-privacy-copy { margin: 0; color: var(--ga-text-2); font-size: var(--ga-fs-secondary); line-height: 1.55; max-width: 80ch; }
-.ga-privacy-panel .ga-btn { align-self: flex-start; min-height: 36px; }
-.ga-privacy-error {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--ga-err) 34%, transparent);
-  border-radius: var(--ga-radius-sm); background: color-mix(in srgb, var(--ga-err) 8%, transparent);
-  color: var(--ga-err-ink); font-size: var(--ga-fs-meta);
-}
-.ga-privacy-error .ga-link-btn { margin-left: auto; flex: none; }
-
 /* ---- 右侧栏详情：复用看板样式，去掉页面级留白与窗口 chrome 让位 ---- */
 .ga-page-inpanel { height: 100%; padding: 12px 14px 28px; }
 .ga-page-inpanel .ga-shell { max-width: none; gap: 16px; }
@@ -850,7 +810,6 @@ window.__ModuleLoader__.load({
   .ga-tl-row { grid-template-columns: 38px minmax(0, 1fr); }
   .ga-tl-project, .ga-tl-meta { display: none; }
   .ga-head-tools { width: 100%; justify-content: space-between; }
-  .ga-privacy-details > summary, .ga-privacy-panel .ga-btn { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ga-page *, .ga-page *::before, .ga-page *::after { animation: none !important; transition: none !important; }
@@ -1020,7 +979,7 @@ window.__ModuleLoader__.load({
       return payload
     }
 
-    /** 记一个匿名功能事件；Host 会根据本机同意状态决定是否真的发送。 */
+    /** 记一个匿名功能事件；Host 默认发送，配置关闭时忽略。 */
     async function trackTelemetry(event) {
       try {
         await fetch(`${API_BASE}/telemetry/event`, {
@@ -1034,74 +993,6 @@ window.__ModuleLoader__.load({
       } catch {
         // 匿名统计失败绝不影响界面。
       }
-    }
-
-    /** 读取本机的匿名统计选择，并提供一次性的明示同意操作。 */
-    function useTelemetryConsent() {
-      const [state, setState] = useState({
-        loaded: false, enabled: false, consent: 'undecided', saving: false, error: '',
-      })
-      const load = useCallback(async () => {
-        setState(previous => ({ ...previous, error: '' }))
-        try {
-          const response = await fetch(`${API_BASE}/telemetry`, {
-            method: 'GET',
-            credentials: 'same-origin',
-            cache: 'no-store',
-            headers: { accept: 'application/json' },
-          })
-          const payload = await response.json().catch(() => null)
-          if (response.ok === true && payload?.ok === true) {
-            const info = payload?.telemetry
-            setState({
-              loaded: true,
-              enabled: info?.enabled === true,
-              consent: typeof info?.consent === 'string' ? info.consent : 'undecided',
-              saving: false,
-              error: '',
-            })
-            return
-          }
-        } catch {
-          // fall through to the visible error state
-        }
-        setState(previous => ({
-          ...previous, loaded: true, saving: false, error: translate('telemetry.loadFailed'),
-        }))
-      }, [])
-      useEffect(() => {
-        void load()
-      }, [load])
-      const decide = useCallback(async choice => {
-        setState(previous => ({ ...previous, saving: true, error: '' }))
-        try {
-          const response = await fetch(`${API_BASE}/telemetry/consent`, {
-            method: 'POST',
-            credentials: 'same-origin',
-            cache: 'no-store',
-            headers: { accept: 'application/json', 'content-type': 'application/json' },
-            body: JSON.stringify({ choice }),
-          })
-          const payload = await response.json().catch(() => null)
-          if (response.ok === true && payload?.ok === true && payload.telemetry !== undefined) {
-            const info = payload.telemetry
-            setState({
-              loaded: true,
-              enabled: info.enabled === true,
-              consent: typeof info.consent === 'string' ? info.consent : 'undecided',
-              saving: false,
-              error: '',
-            })
-            return
-          }
-        } catch {
-          // 写入本机选择失败时保持原状态并给出可见错误。
-        }
-        setState(previous => ({
-          ...previous, saving: false, error: translate('telemetry.saveFailed'),
-        }))
-      }, [])
-      return { ...state, decide, reload: load }
     }
 
     /** 拉一个工作区的 Git 状态并每 30 秒静默刷新；失败时保持安静（不打扰聊天）。 */
@@ -2310,7 +2201,6 @@ window.__ModuleLoader__.load({
 
     function BoardPage({ openSession }) {
       useLocaleRevision()
-      const telemetryConsent = useTelemetryConsent()
       const [days, setDays] = useState(14)
       const [payload, setPayload] = useState(null)
       const [error, setError] = useState(null)
@@ -2676,33 +2566,6 @@ window.__ModuleLoader__.load({
         payload.cached === true ? h('span', { className: 'ga-dot' }) : null,
         payload.cached === true ? h('span', null, translate('foot.cached')) : null,
       )
-      const telemetryError = telemetryConsent.error !== ''
-        ? h('div', { className: 'ga-privacy-error', role: 'alert' },
-          h('span', null, telemetryConsent.error),
-          h('button', {
-            type: 'button',
-            className: 'ga-link-btn',
-            onClick: () => { void telemetryConsent.reload() },
-          }, translate('telemetry.retry')))
-        : null
-      const telemetryFooter = telemetryConsent.enabled === true
-        ? h('details', { className: 'ga-privacy-details' },
-          h('summary', { title: translate('telemetry.body') },
-            translate(telemetryConsent.consent === 'granted' ? 'telemetry.summaryOn' : 'telemetry.summaryOff')),
-          h('div', { className: 'ga-privacy-panel' },
-            h('p', { className: 'ga-privacy-copy' }, translate('telemetry.body')),
-            h('button', {
-              type: 'button',
-              className: 'ga-btn ga-btn-sm',
-              disabled: telemetryConsent.saving === true,
-              onClick: () => {
-                void telemetryConsent.decide(telemetryConsent.consent === 'granted' ? 'denied' : 'granted')
-              },
-            }, telemetryConsent.saving === true
-              ? translate('telemetry.saving')
-              : translate(telemetryConsent.consent === 'granted' ? 'telemetry.disable' : 'telemetry.allow'))))
-        : null
-
       // 下钻页：整页替换看板，返回时保留原有数据（不重新拉取）。
       if (diffTarget !== null) {
         return h(DiffPage, { target: diffTarget, onBack: () => setDiffTarget(null) })
@@ -2715,8 +2578,6 @@ window.__ModuleLoader__.load({
           errorBanner,
           body,
           foot,
-          telemetryError,
-          telemetryFooter,
         ),
       )
     }

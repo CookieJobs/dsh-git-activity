@@ -277,9 +277,9 @@ export function renderReport(stats) {
   lines.push(`统计日期（UTC）：${stats.today}`)
   lines.push('')
   if (stats.totalInstalls === 0) {
-    lines.push('还没有收到开启匿名统计的安装上报。')
+    lines.push('还没有收到匿名安装事件。')
     lines.push('')
-    lines.push('说明：插件默认不发送数据；只有用户在看板中明确选择“开启匿名统计”后才会由插件发送。')
+    lines.push('说明：新版插件默认自动上报最小化匿名事件，用户无需操作；若长期为空，请确认版本已升级、配置未关闭统计且上报地址正确。')
     return lines.join('\n')
   }
 
@@ -324,6 +324,6 @@ export function renderReport(stats) {
   lines.push('')
   lines.push('---')
   lines.push('')
-  lines.push('> 口径：只包含曾由插件在用户明确同意后上报的安装；公共接收端无法验证同意，恶意伪造请求可能污染统计。安装由随机 ID 估算，不等于真实人数；重装或关闭后再次开启会产生新安装记录；关闭统计不会删除历史匿名记录。样本量小的时候比例不稳定，请谨慎解读。')
+  lines.push('> 口径：由插件自动上报的匿名安装事件；公共接收端无法验证来源，恶意伪造请求可能污染统计。安装由随机 ID 估算，不等于真实人数；重装会产生新安装记录。样本量小的时候比例不稳定，请谨慎解读。')
   return lines.join('\n')
 }

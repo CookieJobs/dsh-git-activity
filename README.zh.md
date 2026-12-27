@@ -13,7 +13,7 @@
 Agent 做的，还是别的 Agent、你的编辑器、你自己的终端做的，都会出现在同一个视图里。
 它再补上提交图看不到的部分：需要人跟进的待办列表、按 DSH 会话汇总的未提交工作账本，以及只读的 worktree 上下文。
 
-核心功能只读本地；唯一的可选联网是匿名使用统计，**默认不发送任何数据**，必须由你在看板里明确开启（见[匿名使用统计与隐私](#匿名使用统计与隐私)）。
+核心功能只读本地；唯一的联网行为是**默认自动开启**的匿名使用统计，用户不需要任何操作，可在配置里关闭（见[匿名使用统计与隐私](#匿名使用统计与隐私)）。
 
 ![项目进展看板：概览信息带、每个项目一行（分支、未提交数、每日提交柱状图、最近一次提交），以及跨仓库合并的提交时间线](docs/board.zh.png)
 
@@ -123,7 +123,7 @@ git clone https://github.com/CookieJobs/dsh-git-activity.git
 | `morningBrief` | 关闭 | 创建每日晨报定时任务，见下文 |
 | `backfillSessions` | `150` | 启动时回填一次归属，最多扫描多少个会话 |
 | `backfillDays` | `90` | 回填往回看多少天 |
-| `telemetry.enabled` | `true` | 是否在看板页脚提供默认折叠的匿名统计设置；`false` 隐藏该设置并完全关闭发送 |
+| `telemetry.enabled` | `true` | 是否自动发送最小化匿名统计；`false` 完全关闭发送 |
 | `telemetry.endpoint` | 内置官方采集端 | 自建匿名统计采集端时覆盖，见[隐私说明](docs/TELEMETRY.zh.md) |
 
 ```yaml
@@ -166,13 +166,12 @@ Agent 会用 `schedule_create` 建一个调用 `git_activity_digest` 的任务�
 
 ## 匿名使用统计与隐私
 
-为了知道哪些功能真的有人用、用户会不会再回来，插件提供一个**可选**的匿名统计：
+为了知道哪些功能真的有人用、用户会不会再回来，插件默认自动上报最小化匿名统计：
 
-- **默认不发送数据，不弹窗。** 看板页脚只有一个默认折叠的「匿名统计：关闭」设置；只有用户主动展开并点击「开启匿名统计」后才发送；配置 `telemetry: false` 则完全隐藏该设置并关闭发送。
-- 同意后才生成随机安装 ID，并发送插件/DSH 版本、粗粒度平台、允许的功能事件和每天最多一次心跳。**不会发送**仓库名、路径、提交、分支、会话标题、提示词或文件内容。
-- 看板底部可随时关闭；关闭后清除本机安装 ID 并停止发送新数据，已有的匿名记录不会自动删除。
+- **默认开启，不弹窗也不要求操作。** 用户正常使用插件即可；首次启动生成随机安装 ID，发送插件/DSH 版本、粗粒度平台、允许的功能事件和每天最多一次心跳。**不会发送**仓库名、路径、提交、分支、会话标题、提示词或文件内容。
+- 关闭方式只有配置：在 profile 里设 `telemetry: false`（或 `telemetry.enabled: false`）即可彻底停止发送；已有的匿名历史记录不会被自动删除。
 - 默认发送到项目维护者部署的官方 Cloudflare Pages Functions + D1；自建采集端时用 `telemetry.endpoint` 覆盖，数据才会进入你自己的账号。私有看板需要管理员令牌，不接入任何第三方分析平台。
-- 这不是下载量，也不是精确人数：包含曾由插件在同意后上报的安装。公共接收端无法验证同意，可能混入伪造请求；重装或重新开启会生成新安装记录，关闭也不会删除历史匿名记录。样本量小时请谨慎解读留存和功能占比。
+- 这不是下载量，也不是精确人数：包含插件自动上报过的匿名安装。公共接收端无法验证来源，可能混入伪造请求；重装会生成新安装记录，关闭统计也不会删除历史匿名记录。样本量小时请谨慎解读留存和功能占比。
 
 完整字段、事件白名单、留存口径和查看方式见 [docs/TELEMETRY.zh.md](docs/TELEMETRY.zh.md)；采集端部署见 [telemetry-worker/README.md](telemetry-worker/README.md)。
 
@@ -180,7 +179,7 @@ Agent 会用 `schedule_create` 建一个调用 `git_activity_digest` 的任务�
 
 - **只读**：只运行 `rev-parse` / `status` / `log` / `rev-list` / `worktree list` /
   `branch --merged`，并始终带 `--no-optional-locks`，不会写仓库、不会和别的 Agent 抢
-  `index.lock`；仓库与 Git 数据只在本机处理，不会发送到外部。唯一可选的外部通信是默认关闭的匿名使用统计。
+  `index.lock`；仓库与 Git 数据只在本机处理，不会发送到外部。唯一的联网行为是默认开启、可在配置关闭的匿名使用统计。
 - **需要 `git` 在 `PATH` 里**：缺失或超时会在对应卡片上显示错误，而不是假装 0 提交。
 - **落在更大仓库里的工作区不计入**：只有「工作区自己就是仓库根」或「仓库在工作区里面」才归这个项目；
   比如 `~/Documents` 意外是个仓库时，它只会给个提示，不会借那个仓库的历史。
@@ -219,7 +218,7 @@ Agent 会用 `schedule_create` 建一个调用 `git_activity_digest` 的任务�
 | --- | --- |
 | `index.js` | Host 半身：用 Git 扫描工作区，在 GUI 自己的连接闸门后提供 `/git-activity/api/*`，并注册 `git_activity` 工具 |
 | `client.js` | 浏览器半身：看板页面、会话内状态条、新建会话徽标、右侧栏详情标签 |
-| `telemetry.js`、`telemetry-contract.js` | 可选匿名统计：本机同意状态、随机安装 ID、发送器与事件白名单 |
+| `telemetry.js`、`telemetry-contract.js` | 默认启用的匿名统计：随机安装 ID、发送器与事件白名单 |
 | `telemetry-worker/` | 可选的 Cloudflare Pages Functions / Worker + D1 采集端、私有管理看板和部署说明 |
 | `cordis.patch.yml` | 插入 Host 行的 bundle patch |
 | `locale/en.json`、`locale/zh.json` | 插件管理页里的标题与描述 |
@@ -234,7 +233,7 @@ Agent 会用 `schedule_create` 建一个调用 `git_activity_digest` 的任务�
 | `test/client.test.mjs` | 无依赖的 React 元素冒烟测试：词典一致性、待跟进卡片、工作账本与 worktree 界面 |
 | `test/route.test.mjs` | HTTP 路由测试：待跟进稍后/已处理/清空与摘要 `since` 基准 |
 | `test/release.test.mjs` | 发版安全测试：tag/版本/commit 校验、失败重跑恢复与工作流契约 |
-| `test/telemetry.test.mjs`、`test/telemetry-worker.test.mjs` | 匿名统计同意门槛、白名单事件、Worker 鉴权、D1 写入与留存口径测试 |
+| `test/telemetry.test.mjs`、`test/telemetry-worker.test.mjs` | 匿名统计自动启动、白名单事件、Worker 鉴权、D1 写入与留存口径测试 |
 | `docs/TELEMETRY.zh.md`、`docs/TELEMETRY.md` | 匿名统计字段、隐私边界、留存口径与查看方式 |
 | `docs/board*.png` | README 配图，由插件真实组件渲染生成 |
 
