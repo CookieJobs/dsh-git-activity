@@ -16,3 +16,8 @@
 #          timeZone: Asia/Shanghai
 #          language: zh
 #          days: 1
+
+# 匿名使用统计默认不发送任何数据：首次打开看板时询问，同意后才启用。
+# 不想显示询问，可在这里设 enabled: false（或直接写 telemetry: false）。
+#        telemetry:
+#          enabled: false

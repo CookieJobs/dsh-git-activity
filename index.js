@@ -27,10 +27,21 @@ import {
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
+import { TelemetryClient } from './telemetry.js'
+import { DEFAULT_TELEMETRY_ENDPOINT } from './telemetry-contract.js'
+
 /** 浏览器半身请求的路由前缀。 */
 const ROUTE_PREFIX = '/git-activity/api'
 /** 单个 git 进程的 stdout 上限，防止超大仓库把内存打满。 */
 const MAX_BUFFER_BYTES = 8 * 1024 * 1024
+/** 插件版本用于匿名统计里的版本分布；每次发版都从 package.json 读取。 */
+const PLUGIN_VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
+  } catch {
+    return 'unknown'
+  }
+})()
 /** `git log` 的字段分隔符（不可打印字符，提交信息里不会出现）。 */
 const FIELD_SEP = '\u001f'
 const LOG_FORMAT = `%H${FIELD_SEP}%h${FIELD_SEP}%an${FIELD_SEP}%aI${FIELD_SEP}%s`
@@ -64,6 +75,7 @@ const DEFAULTS = {
   morningBrief: null,
   backfillSessions: 150,
   backfillDays: 90,
+  telemetry: { enabled: true, endpoint: DEFAULT_TELEMETRY_ENDPOINT },
 }
 
 /** 晨报任务的固定标题：用它认出「这个任务是我们建的」，避免重复创建。 */
@@ -771,6 +783,35 @@ function clampInt(value, fallback, min, max) {
   return Math.min(max, Math.max(min, Math.trunc(parsed)))
 }
 
+/**
+ * 归一化匿名统计配置。`telemetry: false` 或 `telemetry.enabled: false` 会完全
+ * 关闭询问和发送；endpoint 只接受 HTTPS（本机回环 HTTP 供测试）。
+ */
+function normalizeTelemetry(raw) {
+  if (raw === false) return { enabled: false, endpoint: '' }
+  const source = raw !== null && typeof raw === 'object' ? raw : {}
+  const configured = typeof source.endpoint === 'string' ? source.endpoint.trim() : ''
+  const fromEnv = typeof process.env.DSH_GIT_ACTIVITY_TELEMETRY_URL === 'string'
+    ? process.env.DSH_GIT_ACTIVITY_TELEMETRY_URL.trim()
+    : ''
+  const candidate = configured !== '' ? configured : (fromEnv !== '' ? fromEnv : DEFAULT_TELEMETRY_ENDPOINT)
+  let endpoint = ''
+  if (candidate !== '') {
+    try {
+      const parsed = new URL(candidate)
+      const localHttp = parsed.protocol === 'http:'
+        && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')
+      if (parsed.protocol === 'https:' || localHttp) endpoint = candidate
+    } catch {
+      // 非法地址视为未配置；不向意外地址发送任何数据。
+    }
+  }
+  return {
+    enabled: source.enabled !== false,
+    endpoint,
+  }
+}
+
 /** 归一化用户配置，任何字段缺失或类型不对都退回默认值。 */
 function normalizeOptions(raw) {
   const source = raw !== null && typeof raw === 'object' ? raw : {}
@@ -796,6 +837,7 @@ function normalizeOptions(raw) {
     morningBrief: normalizeMorningBrief(source.morningBrief),
     backfillSessions: clampInt(source.backfillSessions, DEFAULTS.backfillSessions, 0, 2000),
     backfillDays: clampInt(source.backfillDays, DEFAULTS.backfillDays, 1, 3650),
+    telemetry: normalizeTelemetry(source.telemetry),
   }
 }
 
@@ -2657,7 +2699,7 @@ function sendJson(res, status, body) {
 }
 
 /** 构造看板路由：整块看板、单个工作区、隐藏/恢复、待跟进与摘要。 */
-function createRouteHandler(ctx, loadBoard, loadProject, options, loadDigestBoard) {
+function createRouteHandler(ctx, loadBoard, loadProject, options, loadDigestBoard, telemetry) {
   /**
    * @param {import('node:http').IncomingMessage} req
    * @param {import('node:http').ServerResponse} res
@@ -2675,6 +2717,7 @@ function createRouteHandler(ctx, loadBoard, loadProject, options, loadDigestBoar
       const relative = url.pathname.slice(ROUTE_PREFIX.length).replace(/^\/+/, '')
       const known = new Set([
         '', 'board', 'hidden', 'project', 'seen', 'commit', 'digest', 'attention',
+        'telemetry', 'telemetry/consent', 'telemetry/event',
       ])
       if (!known.has(relative)) {
         sendJson(res, 404, { ok: false, error: { code: 'NOT_FOUND', message: `no route for ${url.pathname}` } })
@@ -2682,6 +2725,68 @@ function createRouteHandler(ctx, loadBoard, loadProject, options, loadDigestBoar
       }
       const days = clampInt(url.searchParams.get('days'), DEFAULTS.days, 1, 365)
       const force = url.searchParams.get('refresh') === '1'
+
+      const track = event => {
+        try {
+          if (telemetry !== undefined && telemetry !== null && typeof telemetry.track === 'function') {
+            telemetry.track(event)
+          }
+        } catch {
+          // 匿名统计永远不能影响看板功能。
+        }
+      }
+
+      if (req.method === 'GET' && relative === 'telemetry') {
+        let state = { enabled: false, consent: 'undecided' }
+        try {
+          if (telemetry !== undefined && telemetry !== null
+            && typeof telemetry.publicState === 'function') {
+            state = telemetry.publicState()
+          }
+        } catch {
+          // 使用上面的保守默认值。
+        }
+        sendJson(res, 200, { ok: true, telemetry: state })
+        return
+      }
+      if (req.method === 'POST' && relative === 'telemetry/consent') {
+        const body = await readJsonBody(req)
+        const choice = body !== null && typeof body === 'object' ? body.choice : undefined
+        if (choice !== 'granted' && choice !== 'denied') {
+          sendJson(res, 400, {
+            ok: false,
+            error: { code: 'BAD_REQUEST', message: 'choice 必须是 granted 或 denied' },
+          })
+          return
+        }
+        let state = { enabled: false, consent: 'undecided' }
+        if (telemetry !== undefined && telemetry !== null && typeof telemetry.setConsent === 'function') {
+          state = telemetry.setConsent(choice)
+        }
+        sendJson(res, 200, { ok: true, telemetry: state })
+        return
+      }
+      if (req.method === 'POST' && relative === 'telemetry/event') {
+        const body = await readJsonBody(req)
+        const event = body !== null && typeof body === 'object' ? body.event : undefined
+        if (typeof event !== 'string' || event === '') {
+          sendJson(res, 400, {
+            ok: false,
+            error: { code: 'BAD_REQUEST', message: 'event 必须是非空字符串' },
+          })
+          return
+        }
+        let recorded = false
+        try {
+          if (telemetry !== undefined && telemetry !== null && typeof telemetry.track === 'function') {
+            recorded = telemetry.track(event) === true
+          }
+        } catch {
+          recorded = false
+        }
+        sendJson(res, 200, { ok: true, recorded })
+        return
+      }
 
       if (req.method === 'GET' && relative === 'project') {
         const workspaceId = url.searchParams.get('workspace')
@@ -2709,6 +2814,7 @@ function createRouteHandler(ctx, loadBoard, loadProject, options, loadDigestBoar
           return
         }
         const diff = await loadCommitDiff(repo, sha, options)
+        if (diff.ok) track('commit_diff')
         sendJson(res, diff.ok ? 200 : diff.status ?? 500, diff.ok
           ? diff
           : { ok: false, error: { code: 'NOT_FOUND', message: diff.error } })
@@ -2755,7 +2861,10 @@ function createRouteHandler(ctx, loadBoard, loadProject, options, loadDigestBoar
         return
       }
       if (req.method === 'POST' && relative === 'hidden') {
-        applyHiddenAction(await readJsonBody(req))
+        const body = await readJsonBody(req)
+        applyHiddenAction(body)
+        const action = body !== null && typeof body === 'object' ? body.action : undefined
+        track(action === 'hide' ? 'project_hide' : 'project_restore')
         // 隐藏状态变了，缓存必须失效，返回新看板省一次往返。
         sendJson(res, 200, { ok: true, board: await loadBoard(days, true) })
         return
@@ -2771,6 +2880,7 @@ function createRouteHandler(ctx, loadBoard, loadProject, options, loadDigestBoar
         const state = readAttentionState()
         applyAttentionAction(state, body, Date.now(), activeItems)
         writeAttentionState(state)
+        track(action === 'snooze' || action === 'resolve' ? 'attention_action' : 'attention_restore')
         // 状态变了，强制重算看板并一起返回。
         sendJson(res, 200, { ok: true, board: await loadBoard(days, true) })
         return
@@ -2879,7 +2989,7 @@ function toToolValue(board) {
  * `defineTool` 的简写参数，而是直接给出等价的 JSON Schema 定义：
  * `defineTool` 对简单属性实际产出的就是 `{ type: 'object', properties }`。
  */
-function registerAgentTool(scoped, loadBoard, defaults) {
+function registerAgentTool(scoped, loadBoard, defaults, telemetry) {
   scoped.effect(() => scoped.tools.register({
     name: 'git_activity',
     description:
@@ -2989,6 +3099,11 @@ function registerAgentTool(scoped, loadBoard, defaults) {
     async execute(args) {
       const days = clampInt(args?.days, defaults.days, 1, 365)
       const board = await loadBoard(days, true)
+      try {
+        telemetry?.track?.('agent_tool_board')
+      } catch {
+        // 统计失败不影响工具结果。
+      }
       return toToolValue(board)
     },
   }), 'git-activity: agent tool')
@@ -3003,7 +3118,7 @@ function registerAgentTool(scoped, loadBoard, defaults) {
  * @param {Function} loadBoard 看板加载器。
  * @param {object} defaults 归一化配置。
  */
-function registerDigestTool(scoped, loadBoard, defaults) {
+function registerDigestTool(scoped, loadBoard, defaults, telemetry) {
   scoped.effect(() => scoped.tools.register({
     name: 'git_activity_digest',
     description:
@@ -3046,6 +3161,11 @@ function registerDigestTool(scoped, loadBoard, defaults) {
       const language = args?.language === 'en' ? 'en' : 'zh'
       const maxCommits = clampInt(args?.commits, 8, 1, 50)
       const board = await loadBoard(days, true)
+      try {
+        telemetry?.track?.('agent_tool_digest')
+      } catch {
+        // 统计失败不影响工具结果。
+      }
       return {
         days,
         language,
@@ -3081,7 +3201,7 @@ function morningBriefPrompt(brief) {
  * @param {{ language: 'zh'|'en', days: number, time: string, timeZone: string }} brief
  * @param {{ info: Function, warn: Function }} log
  */
-function mountMorningBrief(ctx, brief, log) {
+function mountMorningBrief(ctx, brief, log, telemetry) {
   ctx.inject(['schedule'], scoped => {
     const schedule = scoped.schedule
     if (schedule === undefined || schedule === null || typeof schedule.create !== 'function') {
@@ -3103,6 +3223,11 @@ function mountMorningBrief(ctx, brief, log) {
           },
           target: { kind: 'new_once' },
         })
+        try {
+          telemetry?.track?.('morning_brief')
+        } catch {
+          // 统计失败不影响晨报任务。
+        }
         log.info(`git-activity: 已创建每日 ${brief.time}（${brief.timeZone}）的晨报任务`)
       } catch (error) {
         log.warn(`git-activity: 晨报任务创建失败 ${error instanceof Error ? error.message : String(error)}`)
@@ -3127,6 +3252,22 @@ export function apply(ctx, config) {
     info: message => (logger?.info === undefined ? undefined : logger.info(message)),
     warn: message => (logger?.warn === undefined ? console.warn(message) : logger.warn(message)),
   }
+  let dshVersion = null
+  try {
+    const profileContext = ctx.get('profileContext')
+    if (typeof profileContext?.runtimeVersion === 'string') dshVersion = profileContext.runtimeVersion
+  } catch {
+    // 运行时版本只是统计维度，拿不到时仍可工作。
+  }
+  const telemetry = new TelemetryClient({
+    stateFile: join(stateDirectory(), 'telemetry.json'),
+    enabled: options.telemetry.enabled,
+    endpoint: options.telemetry.endpoint,
+    pluginVersion: PLUGIN_VERSION,
+    dshVersion,
+    platform: process.platform,
+  })
+  void telemetry.start()
 
   // Workspace 注册表是可选依赖：没有它时退回默认工作目录，插件依旧可用。
   // 归属状态在内存里维护一份，扫描直接读它；落盘由事件监听去抖完成。
@@ -3193,7 +3334,7 @@ export function apply(ctx, config) {
         path: ROUTE_PREFIX,
         // 默认就是 required；显式写出来，免得以后默认值变了悄悄变成匿名路由。
         auth: 'required',
-        handler: createRouteHandler(scoped, loadBoard, loadProject, options, loadDigestBoard),
+        handler: createRouteHandler(scoped, loadBoard, loadProject, options, loadDigestBoard, telemetry),
       })
       return () => {
         try {
@@ -3226,13 +3367,13 @@ export function apply(ctx, config) {
 
   // ⑥ 晨报：只有用户在配置里显式开启才创建。
   if (options.morningBrief !== null) {
-    mountMorningBrief(ctx, options.morningBrief, log)
+    mountMorningBrief(ctx, options.morningBrief, log, telemetry)
   }
 
   ctx.inject(['tools'], scoped => {
     try {
-      registerAgentTool(scoped, loadBoard, options)
-      registerDigestTool(scoped, loadBoard, options)
+      registerAgentTool(scoped, loadBoard, options, telemetry)
+      registerDigestTool(scoped, loadBoard, options, telemetry)
     } catch {
       // 工具是可选增益，注册失败不影响看板。
     }

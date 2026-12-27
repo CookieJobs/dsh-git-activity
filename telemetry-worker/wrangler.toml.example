@@ -1,0 +1,13 @@
+# Copy this file to wrangler.toml (ignored by git) and fill in the D1 id
+# returned by `npx wrangler d1 create dsh-git-activity-telemetry`.
+name = "dsh-git-activity-telemetry"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dsh-git-activity-telemetry"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# Set the dashboard token out of band, never in this file:
+#   npx wrangler secret put ADMIN_TOKEN

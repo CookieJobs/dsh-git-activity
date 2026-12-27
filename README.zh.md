@@ -9,9 +9,11 @@
 
 一个 DeepSeek Harness（DSH）插件，回答每天都会问的两个问题：**我这些项目最近动了什么，现在什么需要我处理？**
 
-它只读地读取本地 Git —— 不需要 GitHub/GitLab 账号、不联网、不需要 token —— 所以不管提交是 DSH 里的
+它只读地读取本地 Git —— 不需要 GitHub/GitLab 账号、不需要 token，核心扫描也不联网 —— 所以不管提交是 DSH 里的
 Agent 做的，还是别的 Agent、你的编辑器、你自己的终端做的，都会出现在同一个视图里。
 它再补上提交图看不到的部分：需要人跟进的待办列表、按 DSH 会话汇总的未提交工作账本，以及只读的 worktree 上下文。
+
+核心功能只读本地；唯一的可选联网是匿名使用统计，**默认不发送任何数据**，必须由你在看板里明确开启（见[匿名使用统计与隐私](#匿名使用统计与隐私)）。
 
 ![项目进展看板：概览信息带、每个项目一行（分支、未提交数、每日提交柱状图、最近一次提交），以及跨仓库合并的提交时间线](docs/board.zh.png)
 
@@ -53,7 +55,7 @@ DSH 给你的是「一个 Session」，不是「一个项目的全貌」。如�
 - DSH **0.3.0-rc.4** 或更新（Web / 桌面客户端；这是一个 UI 插件）。插件 HTTP 路由使用 WebServer 的
   `auth` 策略与处理函数收到的 Peer。
 - `PATH` 里有 `git`。
-- 零依赖、无构建步骤：浏览器半身是普通的 `window.__ModuleLoader__` 模块，Host 半身只 import Node 内置模块。
+- 零依赖、无构建步骤：浏览器半身是普通的 `window.__ModuleLoader__` 模块，Host 半身只用 Node 内置能力和仓库内普通 ESM 文件。
 
 ## 安装
 
@@ -121,6 +123,8 @@ git clone https://github.com/CookieJobs/dsh-git-activity.git
 | `morningBrief` | 关闭 | 创建每日晨报定时任务，见下文 |
 | `backfillSessions` | `150` | 启动时回填一次归属，最多扫描多少个会话 |
 | `backfillDays` | `90` | 回填往回看多少天 |
+| `telemetry.enabled` | `true` | 是否允许在看板首次打开时询问匿名统计；`false` 完全关闭询问和发送 |
+| `telemetry.endpoint` | 内置官方采集端 | 自建匿名统计采集端时覆盖，见[隐私说明](docs/TELEMETRY.zh.md) |
 
 ```yaml
 - insert:
@@ -160,15 +164,27 @@ Agent 会用 `schedule_create` 建一个调用 `git_activity_digest` 的任务�
 插件启动时会找标题为 `dsh-git-activity · morning brief` 的任务，**只有不存在时才创建**，所以重启不会产生重复任务。
 想自己管理就删掉那个任务；把 `morningBrief` 设为 `false` 可阻止插件下次启动时重建。
 
+## 匿名使用统计与隐私
+
+为了知道哪些功能真的有人用、用户会不会再回来，插件提供一个**可选**的匿名统计：
+
+- **默认不发送数据**。第一次打开完整看板时会询问一次；选择「不开启」后不会发送，之后仍可在看板底部重新开启；配置 `telemetry: false` 则完全关闭询问和发送。
+- 同意后才生成随机安装 ID，并发送插件/DSH 版本、粗粒度平台、允许的功能事件和每天最多一次心跳。**不会发送**仓库名、路径、提交、分支、会话标题、提示词或文件内容。
+- 看板底部可随时关闭；关闭后清除本机安装 ID 并停止发送新数据，已有的匿名记录不会自动删除。
+- 默认发送到项目维护者部署的官方 Cloudflare Pages Functions + D1；自建采集端时用 `telemetry.endpoint` 覆盖，数据才会进入你自己的账号。私有看板需要管理员令牌，不接入任何第三方分析平台。
+- 这不是下载量，也不是精确人数：包含曾由插件在同意后上报的安装。公共接收端无法验证同意，可能混入伪造请求；重装或重新开启会生成新安装记录，关闭也不会删除历史匿名记录。样本量小时请谨慎解读留存和功能占比。
+
+完整字段、事件白名单、留存口径和查看方式见 [docs/TELEMETRY.zh.md](docs/TELEMETRY.zh.md)；采集端部署见 [telemetry-worker/README.md](telemetry-worker/README.md)。
+
 ## 边界与限制
 
 - **只读**：只运行 `rev-parse` / `status` / `log` / `rev-list` / `worktree list` /
   `branch --merged`，并始终带 `--no-optional-locks`，不会写仓库、不会和别的 Agent 抢
-  `index.lock`，也不把任何数据发到外部。
+  `index.lock`；仓库与 Git 数据只在本机处理，不会发送到外部。唯一可选的外部通信是默认关闭的匿名使用统计。
 - **需要 `git` 在 `PATH` 里**：缺失或超时会在对应卡片上显示错误，而不是假装 0 提交。
 - **落在更大仓库里的工作区不计入**：只有「工作区自己就是仓库根」或「仓库在工作区里面」才归这个项目；
   比如 `~/Documents` 意外是个仓库时，它只会给个提示，不会借那个仓库的历史。
-- **不联网**：领先/落后数是相对本地 `@{upstream}` 引用算的，不会 fetch。
+- **核心 Git 扫描不联网**：领先/落后数是相对本地 `@{upstream}` 引用算的，不会 fetch。
 - **作者归属以 Git 为准**：插件显示提交作者，无法判断是哪个 Agent 提交的；未提交的改动只能看到文件。
 - **隐藏列表**保存在 Host 侧 `$DSH_HOME/git-activity/hidden.json`（默认 `~/.dsh/git-activity/hidden.json`），
   按工作区 id 记录；删掉该文件即全部恢复。
@@ -203,6 +219,8 @@ Agent 会用 `schedule_create` 建一个调用 `git_activity_digest` 的任务�
 | --- | --- |
 | `index.js` | Host 半身：用 Git 扫描工作区，在 GUI 自己的连接闸门后提供 `/git-activity/api/*`，并注册 `git_activity` 工具 |
 | `client.js` | 浏览器半身：看板页面、会话内状态条、新建会话徽标、右侧栏详情标签 |
+| `telemetry.js`、`telemetry-contract.js` | 可选匿名统计：本机同意状态、随机安装 ID、发送器与事件白名单 |
+| `telemetry-worker/` | 可选的 Cloudflare Pages Functions / Worker + D1 采集端、私有管理看板和部署说明 |
 | `cordis.patch.yml` | 插入 Host 行的 bundle patch |
 | `locale/en.json`、`locale/zh.json` | 插件管理页里的标题与描述 |
 | `market/index.json` | 插件市场索引条目，指向当前 npm 发行版 |
@@ -210,17 +228,21 @@ Agent 会用 `schedule_create` 建一个调用 `git_activity_digest` 的任务�
 | `scripts/check-dsh.mjs` | 针对已安装 DSH 的兼容检查：版本 + 插件用到的每个扩展点 |
 | `scripts/release.mjs` | 本地发版命令：检查干净的 `main`、测试、升版、提交并打 tag；可选原子推送 |
 | `scripts/release-ci.mjs` | tag 工作流：tag 校验、幂等 npm 发布、等待 registry 可读、创建 GitHub Release |
+| `scripts/telemetry-report.mjs` | 使用本机管理员凭据获取 Markdown 匿名统计周报 |
 | `test/attention.test.mjs` | 单元测试：状态解析、待跟进状态、工作账本、提交类型分组与摘要渲染 |
 | `test/git.test.mjs` | 临时仓库集成测试：未提交/已删除文件、归属、worktree 与内部字段剥离 |
 | `test/client.test.mjs` | 无依赖的 React 元素冒烟测试：词典一致性、待跟进卡片、工作账本与 worktree 界面 |
 | `test/route.test.mjs` | HTTP 路由测试：待跟进稍后/已处理/清空与摘要 `since` 基准 |
 | `test/release.test.mjs` | 发版安全测试：tag/版本/commit 校验、失败重跑恢复与工作流契约 |
+| `test/telemetry.test.mjs`、`test/telemetry-worker.test.mjs` | 匿名统计同意门槛、白名单事件、Worker 鉴权、D1 写入与留存口径测试 |
+| `docs/TELEMETRY.zh.md`、`docs/TELEMETRY.md` | 匿名统计字段、隐私边界、留存口径与查看方式 |
 | `docs/board*.png` | README 配图，由插件真实组件渲染生成 |
 
 ```sh
 npm run check        # 不需要安装任何依赖
 npm test             # node:test fixture 测试；需要 PATH 里有 git
 npm run check:dsh    # DSH 升级后跑：版本 + 扩展点
+npm run telemetry:report  # 配好管理员令牌后：获取匿名统计 Markdown 周报
 npm run release -- patch   # 本地切一个带 tag 的版本；加 --push 一步原子推送
 ```
 

@@ -74,7 +74,7 @@ if (manifest !== undefined) {
 
   // Every runtime file must be published, or a local install breaks while npm works.
   const shipped = new Set(manifest.files ?? [])
-  for (const file of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg']) {
+  for (const file of ['index.js', 'client.js', 'telemetry.js', 'telemetry-contract.js', 'cordis.patch.yml', 'icon.svg']) {
     const covered = shipped.has(file)
       || [...shipped].some(pattern => pattern.endsWith('/*') && file.startsWith(pattern.slice(0, -1)))
     if (!covered) fail(`package.json "files" does not include ${file}`)
@@ -97,9 +97,19 @@ if (manifest !== undefined) {
 
 checkSyntax('index.js')
 checkSyntax('client.js')
+checkSyntax('telemetry.js')
+checkSyntax('telemetry-contract.js')
 checkSyntax('scripts/check.mjs')
 // 升级兼容检查脚本本身也要能解析：它在没有 DSH 的环境里只跳过、不崩溃。
 checkSyntax('scripts/check-dsh.mjs')
+checkSyntax('scripts/telemetry-report.mjs')
+for (const file of [
+  'telemetry-worker/src/index.js',
+  'telemetry-worker/src/app.js',
+  'telemetry-worker/src/stats.js',
+  'telemetry-worker/src/dashboard.js',
+  'telemetry-worker/functions/[[path]].js',
+]) checkSyntax(file)
 
 // ---------------------------------------------------------------- locales
 

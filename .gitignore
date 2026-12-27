@@ -2,6 +2,14 @@
 node_modules/
 .DS_Store
 *.log
+.wrangler/
 
 # Runtime state lives on the Host (~/.dsh/git-activity), never here.
 hidden.json
+
+# Local Cloudflare deployment files for the optional telemetry collector.
+telemetry-worker/.dev.vars
+telemetry-worker/.wrangler/
+telemetry-worker/wrangler.toml
+telemetry-worker/wrangler.pages.toml
+telemetry-worker/wrangler.worker.toml

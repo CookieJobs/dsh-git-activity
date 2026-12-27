@@ -23,6 +23,15 @@
   "files": [
     "index.js",
     "client.js",
+    "telemetry.js",
+    "telemetry-contract.js",
+    "telemetry-worker/src",
+    "telemetry-worker/functions",
+    "telemetry-worker/public",
+    "telemetry-worker/schema.sql",
+    "telemetry-worker/README.md",
+    "telemetry-worker/wrangler.toml.example",
+    "telemetry-worker/wrangler.pages.toml.example",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
@@ -62,6 +71,7 @@
     "check": "node scripts/check.mjs",
     "check:dsh": "node scripts/check-dsh.mjs",
     "release": "node scripts/release.mjs",
+    "telemetry:report": "node scripts/telemetry-report.mjs",
     "test": "node --test"
   },
   "publishConfig": {

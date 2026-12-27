@@ -45,13 +45,22 @@ test('attention POST route stores snooze/resolve and returns a fresh board', asy
     sessions: [],
   }
   const forceCalls = []
+  const tracked = []
   const loadBoard = async (days, force) => {
     forceCalls.push(force === true)
     return { ok: true, days, attention: { items: [item], counts: { active: 1 } } }
   }
   const loadProject = async () => ({ ok: true, project: null })
   const options = normalizeOptions({ days: 14 })
-  const handler = createRouteHandler({}, loadBoard, loadProject, options)
+  const telemetry = {
+    publicState: () => ({ enabled: true, consent: 'undecided' }),
+    setConsent: choice => ({ enabled: true, consent: choice }),
+    track: event => {
+      tracked.push(event)
+      return true
+    },
+  }
+  const handler = createRouteHandler({}, loadBoard, loadProject, options, undefined, telemetry)
   const { server, base } = await listen(handler)
   t.after(() => server.close())
 
@@ -94,9 +103,76 @@ test('attention POST route stores snooze/resolve and returns a fresh board', asy
   })
   assert.equal(bad.status, 400)
   assert.equal((await bad.json()).ok, false)
+  assert.deepEqual(tracked, ['attention_action', 'attention_action', 'attention_restore'])
 
   const unknown = await fetch(`${base}/git-activity/api/nope?days=14`)
   assert.equal(unknown.status, 404)
+})
+
+test('telemetry routes keep consent local and forward only explicit allowlisted events', async t => {
+  let consent = 'undecided'
+  const tracked = []
+  const telemetry = {
+    publicState: () => ({ enabled: true, consent }),
+    setConsent: choice => {
+      consent = choice
+      return { enabled: true, consent }
+    },
+    track: event => {
+      if (consent !== 'granted' || event !== 'board_open') return false
+      tracked.push(event)
+      return true
+    },
+  }
+  const handler = createRouteHandler(
+    {},
+    async () => ({ ok: true }),
+    async () => ({ ok: true }),
+    normalizeOptions({ days: 14 }),
+    undefined,
+    telemetry,
+  )
+  const { server, base } = await listen(handler)
+  t.after(() => server.close())
+
+  const initial = await (await fetch(`${base}/git-activity/api/telemetry`)).json()
+  assert.deepEqual(initial.telemetry, { enabled: true, consent: 'undecided' })
+
+  const deniedEvent = await (await fetch(`${base}/git-activity/api/telemetry/event`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ event: 'board_open' }),
+  })).json()
+  assert.equal(deniedEvent.recorded, false)
+
+  const badConsent = await fetch(`${base}/git-activity/api/telemetry/consent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ choice: 'yes-please' }),
+  })
+  assert.equal(badConsent.status, 400)
+
+  const granted = await (await fetch(`${base}/git-activity/api/telemetry/consent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ choice: 'granted' }),
+  })).json()
+  assert.deepEqual(granted, { ok: true, telemetry: { enabled: true, consent: 'granted' } })
+
+  const accepted = await (await fetch(`${base}/git-activity/api/telemetry/event`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ event: 'board_open' }),
+  })).json()
+  assert.equal(accepted.recorded, true)
+  assert.deepEqual(tracked, ['board_open'])
+
+  const missing = await fetch(`${base}/git-activity/api/telemetry/event`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({}),
+  })
+  assert.equal(missing.status, 400)
 })
 
 test('digest route uses a supplied since baseline and ignores invalid ones', async t => {

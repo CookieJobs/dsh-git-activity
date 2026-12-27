@@ -10,10 +10,12 @@ English | [中文](README.zh.md)
 A DeepSeek Harness (DSH) plugin that answers two questions every day:
 **what changed recently in each of my projects, and what needs me now?**
 
-It reads Git locally and read-only — no GitHub/GitLab account, no network, no tokens — so work
+It reads Git locally and read-only — no GitHub/GitLab account, no tokens, and no network for the core scan — so work
 committed by DSH agents, other agents, your editor or your own terminal all lands in the same view.
 It then adds the part a commit graph cannot give you: an attention list for work that is stuck,
 an Agent work ledger for uncommitted files touched by DSH Sessions, and read-only worktree context.
+
+The core stays local. The only optional network feature is anonymous usage telemetry, which sends **nothing by default** and requires an explicit opt-in on the board (see [Anonymous usage telemetry and privacy](#anonymous-usage-telemetry-and-privacy)).
 
 ![The activity board: an overview strip, one row per project with its branch, uncommitted count, daily commit histogram and latest commit, and a merged commit timeline across all repositories](docs/board.png)
 
@@ -58,7 +60,7 @@ beside the Projects heading restores them one by one or all at once.
   the WebServer `auth` policy and the admitted Peer passed to handlers.
 - `git` on `PATH`.
 - No dependencies, no build step: the browser half is a plain `window.__ModuleLoader__` module and the
-  Host half imports only Node built-ins.
+  Host half uses only Node built-ins plus plain local ESM files.
 
 ## Install
 
@@ -129,6 +131,8 @@ Defaults live in `cordis.patch.yml`. To change them, override the same row id in
 | `morningBrief` | off | Create a daily digest task; see below |
 | `backfillSessions` | `150` | Sessions scanned once at startup to rebuild Session attribution from logs |
 | `backfillDays` | `90` | How far back that scan looks |
+| `telemetry.enabled` | `true` | Whether to show the one-time anonymous telemetry prompt on the board; `false` disables the prompt and all sends |
+| `telemetry.endpoint` | Built-in official collector | Override when self-hosting the anonymous telemetry collector; see [privacy notes](docs/TELEMETRY.md) |
 
 ```yaml
 - insert:
@@ -171,18 +175,30 @@ On activation the plugin looks for a task titled `dsh-git-activity · morning br
 when it is missing, so restarts never duplicate it. Delete the task in Automations if you would rather
 manage it yourself; setting `morningBrief: false` stops the plugin from recreating it.
 
+## Anonymous usage telemetry and privacy
+
+To understand which capabilities are actually used and whether installations return, the plugin offers **optional** anonymous telemetry:
+
+- **Nothing is sent by default.** The full board asks once; choosing **No thanks** sends nothing unless you later turn statistics on from the footer, while `telemetry: false` disables the prompt and all sending completely.
+- After consent, the Host generates a random install id and sends only plugin/DSH versions, a coarse platform, allowlisted feature events and at most one heartbeat per day. It does **not** send repository names or paths, commits, branches, Session titles, prompts or file contents.
+- The footer control can turn it off at any time. Turning it off clears the local install id and stops future sends; anonymous rows already received are not automatically deleted.
+- The default collector is the official Cloudflare Pages Functions + D1 deployment operated by the project maintainer. Override `telemetry.endpoint` to self-host in your own account. The private dashboard requires an admin token, and no third-party analytics platform is involved.
+- This is neither a download count nor a count of real people: it includes installations that were ever reported by the plugin after opt-in. The public collector cannot verify consent, so forged requests may pollute the numbers; reinstalls or turning statistics back on create new records, and turning it off does not delete historical anonymous rows. Treat small-sample retention and feature shares cautiously.
+
+See [docs/TELEMETRY.md](docs/TELEMETRY.md) for exact fields, the event allowlist, retention definitions and viewing instructions; deployment is documented in [telemetry-worker/README.md](telemetry-worker/README.md).
+
 ## Notes and limitations
 
 - **Read-only.** Only `rev-parse`, `status`, `log`, `rev-list`, `worktree list` and
   `branch --merged` run, always with `--no-optional-locks`, so the plugin never writes to a repository
-  and never fights another agent for `index.lock`. Nothing is sent anywhere.
+  and never fights another agent for `index.lock`. Repository and Git data stay local; the only optional external communication is the default-off anonymous telemetry described above.
 - **Git on `PATH` is required.** When it is missing or a command times out, the affected card shows the
   error instead of pretending there are zero commits.
 - **A workspace inside a larger repository is not counted.** Only repositories at or under the
   workspace path belong to that project; a workspace that merely lives inside some big repo (for
   example `~/Documents` accidentally being a repo) shows a hint instead of borrowing that repo's
   history.
-- **No network.** Ahead/behind counts compare against the local `@{upstream}` ref; nothing is fetched.
+- **No network for the core Git scan.** Ahead/behind counts compare against the local `@{upstream}` ref; nothing is fetched.
 - **Attribution is Git's.** The plugin shows the commit author. It cannot tell which agent made a
   commit, and uncommitted work is only visible as changed files.
 - **The hidden list** is stored on the Host at `$DSH_HOME/git-activity/hidden.json` (default
@@ -229,6 +245,8 @@ manage it yourself; setting `morningBrief: false` stops the plugin from recreati
 | --- | --- |
 | `index.js` | Host half: scans workspaces with Git, serves `/git-activity/api/*` behind the GUI's own connection gate, registers the `git_activity` tool |
 | `client.js` | Browser half: the board page, the in-Session strip, the New Session chip, and the right-sidebar detail tab |
+| `telemetry.js`, `telemetry-contract.js` | Optional anonymous telemetry: local consent state, random install id, sender and shared allowlist |
+| `telemetry-worker/` | Optional Cloudflare Pages Functions / Worker + D1 collector, private dashboard and deployment notes |
 | `cordis.patch.yml` | The bundle patch that inserts the Host row |
 | `locale/en.json`, `locale/zh.json` | Plugin Manager title and description |
 | `market/index.json` | The plugin-market index entry for the current npm release |
@@ -236,17 +254,21 @@ manage it yourself; setting `morningBrief: false` stops the plugin from recreati
 | `scripts/check-dsh.mjs` | Compatibility check against the installed DSH: version and every extension point the plugin uses |
 | `scripts/release.mjs` | Local release command: verify clean `main`, test, bump, commit and tag; optional atomic push |
 | `scripts/release-ci.mjs` | Tag workflow: verify, idempotent npm publish, registry wait and GitHub Release |
+| `scripts/telemetry-report.mjs` | Fetches the Markdown anonymous telemetry report using local admin credentials |
 | `test/attention.test.mjs` | Unit tests for status parsing, attention state, work ledger, commit grouping and digest rendering |
 | `test/git.test.mjs` | Temp-repository integration tests for dirty/deleted files, attribution, worktrees and output stripping |
 | `test/client.test.mjs` | Dependency-free React-element smoke tests for dictionaries, attention cards, ledger and worktree UI |
 | `test/route.test.mjs` | HTTP route tests for attention snooze/resolve/clear and digest `since` handling |
 | `test/release.test.mjs` | Release safety tests: tag/version/commit checks, rerun recovery, workflow contract |
+| `test/telemetry.test.mjs`, `test/telemetry-worker.test.mjs` | Consent gate, allowlisted events, Worker auth, D1 writes and retention calculations |
+| `docs/TELEMETRY.md`, `docs/TELEMETRY.zh.md` | Telemetry fields, privacy boundary, retention definitions and viewing instructions |
 | `docs/board*.png` | README figures, rendered from the shipped components |
 
 ```sh
 npm run check        # no dependencies required
 npm test             # node:test fixtures; needs git on PATH
 npm run check:dsh    # after a DSH upgrade: version + extension points
+npm run telemetry:report  # after admin credentials are configured: fetch the Markdown report
 npm run release -- patch   # cut a tagged release; add --push for the one-command atomic push
 ```
 

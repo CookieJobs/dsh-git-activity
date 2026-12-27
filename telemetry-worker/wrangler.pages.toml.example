@@ -1,0 +1,13 @@
+# Optional Pages Functions deployment of the same collector + D1.
+# Copy to wrangler.pages.toml, fill the D1 id, then follow README.md.
+name = "dsh-git-activity-telemetry"
+compatibility_date = "2026-12-01"
+pages_build_output_dir = "./public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dsh-git-activity-telemetry"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# Set the admin token with:
+#   npx wrangler pages secret put ADMIN_TOKEN --project-name dsh-git-activity-telemetry
