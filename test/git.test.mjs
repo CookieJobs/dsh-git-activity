@@ -7,6 +7,7 @@ import test from 'node:test'
 
 import {
   collectBoard,
+  listWorkspacesFromRegistry,
   normalizeOptions,
   parseWorktreeList,
   readRepo,
@@ -212,4 +213,65 @@ test('readRepo reports empty repository without failing', async t => {
   assert.equal(repo.lastCommit, null)
   assert.equal(repo.dirty.total, 0)
   assert.deepEqual(repo.worktrees, [])
+})
+
+test('DSH 0.4 workspace environments resolve the project directory', async t => {
+  const root = makeRepo(t)
+  const sha = commit(root, 'feat: workspace environment', { 'readme.md': 'hello\n' })
+  const workspace = {
+    id: 'w-env',
+    title: 'Environment workspace',
+    defaultEnvironmentId: 'env-1',
+    sessionIds: ['session-1'],
+    updatedAt: new Date().toISOString(),
+  }
+  const registry = {
+    environments: {
+      mainDirectory(id) {
+        assert.equal(id, 'env-1')
+        return root
+      },
+    },
+    list: () => [workspace],
+  }
+  const [mapped] = listWorkspacesFromRegistry(registry)
+  assert.deepEqual(mapped, {
+    id: workspace.id,
+    title: workspace.title,
+    path: root,
+    sessionIds: workspace.sessionIds,
+    updatedAt: workspace.updatedAt,
+  })
+
+  const options = normalizeOptions({ days: 14 })
+  const board = await collectBoard(options, {
+    listWorkspaces: () => listWorkspacesFromRegistry(registry),
+    hiddenIds: () => [],
+    attribution: () => new Map(),
+    attributionWindows: () => [],
+    attentionState: () => ({ version: 1, items: {} }),
+    listSessions: () => [],
+    seenAt: () => null,
+  })
+  assert.equal(board.projects.length, 1)
+  assert.equal(board.projects[0].status, 'ok')
+  assert.equal(board.projects[0].path, root)
+  assert.equal(board.projects[0].repos.length, 1)
+  assert.equal(board.projects[0].repos[0].lastCommit.sha, sha)
+})
+
+test('workspace mapping keeps DSH 0.3 paths and survives an unresolved environment', () => {
+  const legacy = { id: 'legacy', title: 'Legacy', path: '/tmp/legacy', sessionIds: [], updatedAt: null }
+  const broken = { id: 'broken', title: 'Broken', defaultEnvironmentId: 'missing', sessionIds: [] }
+  const registry = {
+    environments: {
+      mainDirectory() {
+        throw new Error('EnvironmentUnknownError')
+      },
+    },
+    list: () => [legacy, broken],
+  }
+  const mapped = listWorkspacesFromRegistry(registry)
+  assert.equal(mapped[0].path, '/tmp/legacy')
+  assert.equal(mapped[1].path, '')
 })

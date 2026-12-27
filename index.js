@@ -1801,6 +1801,48 @@ async function buildWorkspaceProject(workspace, options, claimedRoots) {
   return project
 }
 
+/**
+ * 读取一个 Workspace 的主目录。
+ *
+ * DSH 0.4 的 `workspace` 存储域 v3 移除了 `Workspace.path`：目录改为归默认
+ * 环境所有，需经 `defaultEnvironmentId` 调用 `environments.mainDirectory()`。
+ * 仍保留旧字段读取，兼容仍声明支持的 DSH 0.3。
+ * @param {object} workspace Workspace 记录。
+ * @param {object} registry workspaceRegistry 服务。
+ * @returns {string} 主目录；无法解析时返回空字符串，由看板显示为目录缺失。
+ */
+function workspaceDirectory(workspace, registry) {
+  if (typeof workspace?.path === 'string' && workspace.path !== '') return workspace.path
+  const environments = registry?.environments
+  const environmentId = workspace?.defaultEnvironmentId
+  if (typeof environmentId !== 'string' || environmentId === '') return ''
+  if (environments === null || environments === undefined
+    || typeof environments.mainDirectory !== 'function') return ''
+  try {
+    const directory = environments.mainDirectory(environmentId)
+    return typeof directory === 'string' ? directory : ''
+  } catch {
+    // 环境记录损坏时只让该项目显示为目录缺失，不让整块看板加载失败。
+    return ''
+  }
+}
+
+/**
+ * 把 workspaceRegistry 服务转换成看板需要的项目描述。
+ * @param {object} registry workspaceRegistry 服务。
+ * @returns {Array<{id: string, title: string, path: string, sessionIds: string[], updatedAt: string|null}>}
+ */
+function listWorkspacesFromRegistry(registry) {
+  if (registry === null || registry === undefined || typeof registry.list !== 'function') return []
+  return registry.list().map(workspace => ({
+    id: workspace.id,
+    title: workspace.title,
+    path: workspaceDirectory(workspace, registry),
+    sessionIds: workspace.sessionIds,
+    updatedAt: workspace.updatedAt,
+  }))
+}
+
 /** 汇总所有 Workspace（以及额外配置的仓库）的看板数据。 */
 async function collectBoard(options, deps) {
   const startedAt = Date.now()
@@ -3125,13 +3167,7 @@ export function apply(ctx, config) {
     listWorkspaces() {
       const registry = ctx.get('workspaceRegistry')
       if (registry !== undefined && registry !== null && typeof registry.list === 'function') {
-        return registry.list().map(workspace => ({
-          id: workspace.id,
-          title: workspace.title,
-          path: workspace.path,
-          sessionIds: workspace.sessionIds,
-          updatedAt: workspace.updatedAt,
-        }))
+        return listWorkspacesFromRegistry(registry)
       }
       const workingDirectory = ctx.get('workingDirectory')
       const fallback = typeof workingDirectory?.defaultDirectory === 'string'
@@ -3216,6 +3252,7 @@ export {
   createRouteHandler,
   discoverRepoRoots,
   groupCommitsByType,
+  listWorkspacesFromRegistry,
   normalizeOptions,
   parseCommits,
   parseStatus,

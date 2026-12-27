@@ -225,10 +225,25 @@ const DEPENDENCIES = {
   ],
 }
 
+/**
+ * DSH 0.4（v0.4.0-alpha.1 之后）把 Workspace.path 移入默认环境。
+ * 插件在这类版本上改用 environments.mainDirectory()，因此单独检查新接口；
+ * 旧版 DSH 仍走 Workspace.path，不应被这些新符号误判为不兼容。
+ */
+const WORKSPACE_ENVIRONMENT_DEPENDENCIES = {
+  'workspace: default environment id': [
+    'dsh-workspace##defaultEnvironmentId',
+  ],
+  'service: workspace environments (main directory)': [
+    'dsh-workspace##mainDirectory',
+  ],
+}
+const INSPECTED_DEPENDENCIES = { ...DEPENDENCIES, ...WORKSPACE_ENVIRONMENT_DEPENDENCIES }
+
 let install
 let facts
 for (const candidate of installs) {
-  const read = readInstall(candidate, DEPENDENCIES)
+  const read = readInstall(candidate, INSPECTED_DEPENDENCIES)
   if (read !== undefined) {
     install = candidate
     facts = read
@@ -257,7 +272,12 @@ if (typeof runtimeVersion !== 'string') {
 
 // ---------------------------------------------------------------- extension points
 
-for (const [label, targets] of Object.entries(DEPENDENCIES)) {
+const usesWorkspaceEnvironments = typeof runtimeVersion === 'string'
+  && compareVersions(runtimeVersion, '0.4.0-alpha.2') >= 0
+const dependencies = usesWorkspaceEnvironments
+  ? INSPECTED_DEPENDENCIES
+  : DEPENDENCIES
+for (const [label, targets] of Object.entries(dependencies)) {
   const hit = facts.results?.[label]
   if (hit === null || hit === undefined) {
     failures.push(`${label}: no longer found in the installed DSH`)
