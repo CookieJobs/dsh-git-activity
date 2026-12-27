@@ -162,12 +162,20 @@ function buildMarkdown() {
   })
 }
 
-test('dashboard shell exposes a token form and privacy copy without embedding data', () => {
+test('dashboard shell exposes email login, a token fallback and privacy copy without embedding data', () => {
   const html = dashboardHtml()
-  assert.match(html, /输入管理员令牌/)
+  assert.match(html, /管理员登录/)
+  assert.match(html, /发送登录验证码/)
+  assert.match(html, /使用管理员令牌登录/)
   assert.match(html, /隐私边界/)
   assert.match(html, /noindex, nofollow/)
   assert.doesNotMatch(html, new RegExp(INSTALL_A))
+})
+
+test('embedded dashboard script keeps its six-digit code checks after template evaluation', () => {
+  const html = dashboardHtml()
+  assert.equal((html.match(/\/\^\[0-9\]\{6\}\$\/\.test\(code\)/g) ?? []).length, 2)
+  assert.doesNotMatch(html, /\/\^d\{6\}\$\/\.test\(code\)/)
 })
 
 test('worker stores validated events and protects stats behind the admin token', {

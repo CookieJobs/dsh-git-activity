@@ -623,7 +623,7 @@ export function dashboardHtml() {
   });
   $('verifyLogin').addEventListener('click', async function () {
     var code = $('loginCode').value.trim();
-    if (!/^\d{6}$/.test(code)) { $('emailStatus').textContent = '请输入邮件中的 6 位验证码。'; return; }
+    if (!/^[0-9]{6}$/.test(code)) { $('emailStatus').textContent = '请输入邮件中的 6 位验证码。'; return; }
     var button = $('verifyLogin');
     button.disabled = true;
     button.textContent = '验证中…';
@@ -706,7 +706,7 @@ export function dashboardHtml() {
     var newEmail = $('newEmail').value.trim();
     var code = $('changeEmailCode').value.trim();
     if (newEmail === '') { $('changeEmailStatus').textContent = '请输入新邮箱地址。'; return; }
-    if (!/^\d{6}$/.test(code)) { $('changeEmailStatus').textContent = '请输入邮件中的 6 位验证码。'; return; }
+    if (!/^[0-9]{6}$/.test(code)) { $('changeEmailStatus').textContent = '请输入邮件中的 6 位验证码。'; return; }
     var button = $('verifyChangeEmail');
     button.disabled = true;
     button.textContent = '验证中…';
