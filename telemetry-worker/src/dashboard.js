@@ -68,7 +68,14 @@ export function dashboardHtml() {
   .auth { max-width: 620px; }
   .auth h2 { margin-bottom: 8px; }
   .auth p { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
+  .auth .status { min-height: 18px; margin: 8px 0 0; font-size: 12px; }
   .auth-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .status { min-height: 18px; margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+  .token-fallback { margin-top: 14px; color: var(--muted); font-size: 12px; }
+  .token-fallback summary { cursor: pointer; min-height: 28px; font-weight: 600; }
+  .token-fallback .auth-row { margin-top: 8px; }
+  .settings { margin-bottom: 16px; }
+  .settings .sub { margin-bottom: 10px; }
   input {
     flex: 1 1 260px;
     min-width: 0;
@@ -186,17 +193,32 @@ export function dashboardHtml() {
     </div>
     <div class="top-actions">
       <button id="refresh" class="ghost" type="button" hidden>刷新</button>
+      <button id="accountButton" class="ghost" type="button" hidden>更换邮箱</button>
       <button id="logout" class="ghost" type="button" hidden>退出</button>
     </div>
   </header>
 
   <section id="auth" class="panel auth">
-    <h2>输入管理员令牌</h2>
-    <p>令牌只保存在此标签页的 sessionStorage 中，不会写入本服务。</p>
-    <div class="auth-row">
-      <input id="token" type="password" autocomplete="current-password" placeholder="ADMIN_TOKEN" aria-label="管理员令牌">
-      <button id="login" class="primary" type="button">查看数据</button>
+    <h2>管理员登录</h2>
+    <p id="authIntro">使用当前绑定的管理员邮箱接收一次性登录验证码。</p>
+    <p id="emailHint" class="hint"></p>
+    <div id="emailLogin">
+      <div class="auth-row">
+        <button id="requestLogin" class="primary" type="button">发送登录验证码</button>
+      </div>
+      <div id="codeRow" class="auth-row" hidden>
+        <input id="loginCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位验证码" aria-label="登录验证码">
+        <button id="verifyLogin" class="primary" type="button">登录</button>
+      </div>
+      <p id="emailStatus" class="status" role="status"></p>
     </div>
+    <details id="tokenFallback" class="token-fallback">
+      <summary>使用管理员令牌登录</summary>
+      <div class="auth-row">
+        <input id="token" type="password" autocomplete="current-password" placeholder="ADMIN_TOKEN" aria-label="管理员令牌">
+        <button id="login" class="primary" type="button">查看数据</button>
+      </div>
+    </details>
     <p id="authError" class="error" role="alert"></p>
   </section>
 
@@ -205,6 +227,19 @@ export function dashboardHtml() {
       <span>隐私边界：只含随机安装 ID、插件/DSH 版本、平台类型、每日心跳与功能计数；不含仓库名、路径、提交、分支、会话标题或文件内容。</span>
       <button id="copyReport" class="ghost small" type="button">复制 Markdown 周报</button>
     </div>
+    <section id="accountPanel" class="panel settings" hidden>
+      <h2>更换管理员邮箱</h2>
+      <p class="sub">当前绑定：<span id="currentEmailHint"></span>。验证码会发送到新邮箱，验证通过后所有现有登录会失效。</p>
+      <div class="auth-row">
+        <input id="newEmail" type="email" placeholder="新邮箱地址" autocomplete="email" aria-label="新邮箱地址">
+        <button id="requestChangeEmail" type="button">发送验证码到新邮箱</button>
+      </div>
+      <p id="changeEmailStatus" class="status" role="status"></p>
+      <div id="changeCodeRow" class="auth-row" hidden>
+        <input id="changeEmailCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位验证码" aria-label="新邮箱验证码">
+        <button id="verifyChangeEmail" class="primary" type="button">确认更换</button>
+      </div>
+    </section>
     <section id="empty" class="panel empty" hidden>
       <h2>还没有收到数据</h2>
       <p>还没有收到匿名事件。新版插件会自动上报最小化匿名心跳与功能事件，无需用户操作；刚发布可能需要等待升级。若数日后仍为 0，请确认插件端配置没有关闭统计且上报地址指向当前服务，并点击右上角刷新。</p>
@@ -267,6 +302,11 @@ export function dashboardHtml() {
   var TOKEN_KEY = 'dsh-git-activity-telemetry-token';
   var token = '';
   try { token = sessionStorage.getItem(TOKEN_KEY) || ''; } catch (error) { token = ''; }
+  var emailLoginEnabled = false;
+  var tokenLoginEnabled = false;
+  var adminEmailHint = '';
+  var loginCodeSent = false;
+  var changeEmailSent = false;
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -285,46 +325,116 @@ export function dashboardHtml() {
     if (!denominator) return '—';
     return (Math.round((numerator / denominator) * 1000) / 10) + '%';
   }
+  function authErrorMessage(payload) {
+    var code = payload && payload.error;
+    if (code === 'RATE_LIMITED') {
+      return '发送太频繁，请' + (payload.retryAfter ? ' ' + payload.retryAfter + ' 秒后' : '稍后') + '重试。';
+    }
+    if (code === 'INVALID_EMAIL') return '邮箱格式不正确。';
+    if (code === 'SAME_EMAIL') return '新邮箱必须与当前管理员邮箱不同。';
+    if (code === 'EMAIL_LOGIN_UNAVAILABLE') return '邮件服务尚未配置。';
+    if (code === 'EMAIL_SEND_FAILED') return '邮件发送失败，请稍后重试。';
+    if (code === 'INVALID_CODE') return '验证码不正确或已过期，请重新获取。';
+    return '操作失败，请稍后重试。';
+  }
   function showAuth(message) {
     $('auth').hidden = false;
     $('app').hidden = true;
     $('logout').hidden = true;
     $('refresh').hidden = true;
-    $('authError').textContent = message || '';
-    $('token').focus();
+    $('accountButton').hidden = true;
+    $('accountPanel').hidden = true;
+    if (message !== undefined) $('authError').textContent = message || '';
+    if (emailLoginEnabled) $('requestLogin').focus();
+    else {
+      $('tokenFallback').open = tokenLoginEnabled;
+      if (tokenLoginEnabled) $('token').focus();
+    }
   }
   function showApp() {
     $('auth').hidden = true;
     $('app').hidden = false;
     $('logout').hidden = false;
     $('refresh').hidden = false;
+    $('accountButton').hidden = !(emailLoginEnabled && token === '');
     $('pageTitle').focus();
-  }
-  function setLoginBusy(busy) {
-    $('login').disabled = busy;
-    $('login').textContent = busy ? '验证中…' : '查看数据';
-    $('auth').setAttribute('aria-busy', busy ? 'true' : 'false');
   }
   function authHeaders(extra) {
     var headers = extra || {};
-    headers.authorization = 'Bearer ' + token;
+    if (token !== '') headers.authorization = 'Bearer ' + token;
     return headers;
   }
   async function api(path, accept) {
     var response = await fetch(path, {
       headers: authHeaders({ accept: accept || 'application/json' }),
+      credentials: 'same-origin',
       cache: 'no-store'
     });
     if (response.status === 401) {
+      var hadToken = token !== '';
       token = '';
       try { sessionStorage.removeItem(TOKEN_KEY); } catch (error) { /* ignore */ }
-      showAuth('令牌不正确或已失效。');
+      showAuth(hadToken ? '登录状态已失效，请重新登录。' : '');
       var unauthorized = new Error('unauthorized');
       unauthorized.unauthorized = true;
       throw unauthorized;
     }
     if (!response.ok) throw new Error('HTTP ' + response.status);
     return response;
+  }
+  async function postAuth(path, body) {
+    var response = await fetch(path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify(body || {})
+    });
+    var payload = await response.json().catch(function () { return null; });
+    if (response.status === 401) {
+      token = '';
+      try { sessionStorage.removeItem(TOKEN_KEY); } catch (error) { /* ignore */ }
+      showAuth('登录状态已失效，请重新登录。');
+      var unauthorized = new Error('unauthorized');
+      unauthorized.unauthorized = true;
+      throw unauthorized;
+    }
+    return { response: response, payload: payload };
+  }
+
+  async function loadAuthConfig() {
+    try {
+      var response = await fetch('/api/auth/config', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json' }
+      });
+      var payload = await response.json().catch(function () { return null; });
+      var auth = payload && payload.ok === true ? payload.auth : null;
+      emailLoginEnabled = Boolean(auth && auth.emailLoginEnabled === true);
+      tokenLoginEnabled = Boolean(auth && auth.tokenLoginEnabled === true);
+      adminEmailHint = auth && typeof auth.adminEmailHint === 'string' ? auth.adminEmailHint : '';
+    } catch (error) {
+      emailLoginEnabled = false;
+      tokenLoginEnabled = true;
+      adminEmailHint = '';
+    }
+    $('emailLogin').hidden = !emailLoginEnabled;
+    $('tokenFallback').hidden = !tokenLoginEnabled;
+    $('accountButton').hidden = !(emailLoginEnabled && token === '');
+    $('emailHint').textContent = emailLoginEnabled && adminEmailHint
+      ? '当前绑定的管理员邮箱：' + adminEmailHint + '。每次登录都会发送一封一次性验证码邮件。'
+      : '';
+    $('currentEmailHint').textContent = adminEmailHint || '尚未设置';
+    if (emailLoginEnabled) {
+      $('authIntro').textContent = '使用当前绑定的管理员邮箱接收一次性登录验证码，无需输入管理员令牌。';
+      $('tokenFallback').open = false;
+    } else if (tokenLoginEnabled) {
+      $('authIntro').textContent = '邮箱登录尚未配置。请启用邮件服务，或使用管理员令牌登录。';
+      $('tokenFallback').open = true;
+    } else {
+      $('authIntro').textContent = '管理员登录尚未配置。请配置管理员邮箱与邮件服务，或设置管理员令牌。';
+    }
   }
 
   function renderMetrics(stats) {
@@ -395,9 +505,8 @@ export function dashboardHtml() {
           : item.retained + ' / ' + item.eligible + ' 个安装';
       left.appendChild(el('div', 'retention-sub', sub));
       row.appendChild(left);
-      var rate = el('div', 'retention-rate' + (item.eligible < minimumSample ? ' low-sample' : ''),
-        item.eligible > 0 ? pct(item.retained, item.eligible) : '—');
-      row.appendChild(rate);
+      row.appendChild(el('div', 'retention-rate' + (item.eligible < minimumSample ? ' low-sample' : ''),
+        item.eligible > 0 ? pct(item.retained, item.eligible) : '—'));
       root.appendChild(row);
     });
   }
@@ -453,7 +562,6 @@ export function dashboardHtml() {
   }
 
   async function load() {
-    if (!token) { showAuth(''); return; }
     try {
       var response = await api('/api/stats');
       var payload = await response.json();
@@ -466,21 +574,165 @@ export function dashboardHtml() {
   }
 
   $('login').addEventListener('click', async function () {
-    token = $('token').value.trim();
-    if (!token) { $('authError').textContent = '请输入管理员令牌。'; return; }
+    var value = $('token').value.trim();
+    if (!value) { $('authError').textContent = '请输入管理员令牌。'; return; }
+    token = value;
     try { sessionStorage.setItem(TOKEN_KEY, token); } catch (error) { /* ignore */ }
     $('authError').textContent = '';
-    setLoginBusy(true);
-    try { await load(); } finally { setLoginBusy(false); }
+    var button = $('login');
+    button.disabled = true;
+    button.textContent = '登录中…';
+    try { await load(); } finally { button.disabled = false; button.textContent = '查看数据'; }
   });
-  $('token').addEventListener('keydown', function (event) {
-    if (event.key === 'Enter') $('login').click();
+  $('requestLogin').addEventListener('click', async function () {
+    var button = $('requestLogin');
+    button.disabled = true;
+    button.textContent = '发送中…';
+    $('emailStatus').textContent = '';
+    $('authError').textContent = '';
+    try {
+      var response = await fetch('/api/auth/request-login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: '{}'
+      });
+      var payload = await response.json().catch(function () { return null; });
+      if (response.ok === true && payload && payload.ok === true) {
+        loginCodeSent = true;
+        $('emailStatus').textContent = '验证码已发送，请查收当前管理员邮箱。';
+        $('codeRow').hidden = false;
+        $('loginCode').focus();
+        button.textContent = '重新发送验证码';
+      } else if (payload && payload.error === 'EMAIL_SEND_FAILED') {
+        $('emailStatus').textContent = '邮件发送失败，请稍后重试或使用管理员令牌。';
+      } else if (payload && payload.error === 'EMAIL_LOGIN_UNAVAILABLE') {
+        $('emailStatus').textContent = '邮件服务尚未配置，请使用管理员令牌。';
+      } else if (payload && payload.error === 'RATE_LIMITED') {
+        $('emailStatus').textContent = '发送太频繁，请稍后重试。';
+      } else {
+        $('emailStatus').textContent = '暂时无法发送验证码，请稍后重试。';
+      }
+    } catch (error) {
+      $('emailStatus').textContent = '无法连接服务，请稍后重试。';
+    } finally {
+      button.disabled = false;
+      if (button.textContent === '发送中…') button.textContent = loginCodeSent ? '重新发送验证码' : '发送登录验证码';
+    }
   });
-  $('logout').addEventListener('click', function () {
+  $('verifyLogin').addEventListener('click', async function () {
+    var code = $('loginCode').value.trim();
+    if (!/^\d{6}$/.test(code)) { $('emailStatus').textContent = '请输入邮件中的 6 位验证码。'; return; }
+    var button = $('verifyLogin');
+    button.disabled = true;
+    button.textContent = '验证中…';
+    try {
+      var response = await fetch('/api/auth/verify-login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json', 'content-type': 'application/json' },
+        body: JSON.stringify({ code: code })
+      });
+      var payload = await response.json().catch(function () { return null; });
+      if (response.ok === true && payload && payload.ok === true) {
+        token = '';
+        try { sessionStorage.removeItem(TOKEN_KEY); } catch (error) { /* ignore */ }
+        $('loginCode').value = '';
+        $('emailStatus').textContent = '登录成功。';
+        await load();
+      } else {
+        $('emailStatus').textContent = authErrorMessage(payload);
+      }
+    } catch (error) {
+      $('emailStatus').textContent = '无法连接服务，请稍后重试。';
+    } finally {
+      button.disabled = false;
+      button.textContent = '登录';
+    }
+  });
+  $('logout').addEventListener('click', async function () {
     token = '';
     try { sessionStorage.removeItem(TOKEN_KEY); } catch (error) { /* ignore */ }
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { accept: 'application/json' }
+      });
+    } catch (error) { /* ignore */ }
+    $('accountPanel').hidden = true;
     $('token').value = '';
+    $('loginCode').value = '';
+    $('codeRow').hidden = true;
+    loginCodeSent = false;
+    $('requestLogin').textContent = '发送登录验证码';
     showAuth('');
+  });
+  $('accountButton').addEventListener('click', function () {
+    $('accountPanel').hidden = !$('accountPanel').hidden;
+  });
+  $('requestChangeEmail').addEventListener('click', async function () {
+    var newEmail = $('newEmail').value.trim();
+    if (newEmail === '') { $('changeEmailStatus').textContent = '请输入新邮箱地址。'; return; }
+    var button = $('requestChangeEmail');
+    button.disabled = true;
+    button.textContent = '发送中…';
+    $('changeEmailStatus').textContent = '';
+    try {
+      var result = await postAuth('/api/auth/change-email/request', { newEmail: newEmail });
+      var payload = result.payload;
+      if (result.response.ok === true && payload && payload.ok === true) {
+        changeEmailSent = true;
+        $('changeEmailStatus').textContent = '验证码已发送到新邮箱，请查收。';
+        $('changeCodeRow').hidden = false;
+        $('changeEmailCode').focus();
+        button.textContent = '重新发送验证码';
+      } else {
+        $('changeEmailStatus').textContent = authErrorMessage(payload);
+      }
+    } catch (error) {
+      if (error.unauthorized !== true) $('changeEmailStatus').textContent = '无法连接服务，请稍后重试。';
+    } finally {
+      button.disabled = false;
+      if (button.textContent === '发送中…') {
+        button.textContent = changeEmailSent ? '重新发送验证码' : '发送验证码到新邮箱';
+      }
+    }
+  });
+  $('verifyChangeEmail').addEventListener('click', async function () {
+    var newEmail = $('newEmail').value.trim();
+    var code = $('changeEmailCode').value.trim();
+    if (newEmail === '') { $('changeEmailStatus').textContent = '请输入新邮箱地址。'; return; }
+    if (!/^\d{6}$/.test(code)) { $('changeEmailStatus').textContent = '请输入邮件中的 6 位验证码。'; return; }
+    var button = $('verifyChangeEmail');
+    button.disabled = true;
+    button.textContent = '验证中…';
+    try {
+      var result = await postAuth('/api/auth/change-email/verify', { newEmail: newEmail, code: code });
+      var payload = result.payload;
+      if (result.response.ok === true && payload && payload.ok === true && payload.reloginRequired === true) {
+        token = '';
+        try { sessionStorage.removeItem(TOKEN_KEY); } catch (error) { /* ignore */ }
+        $('accountPanel').hidden = true;
+        $('changeCodeRow').hidden = true;
+        $('newEmail').value = '';
+        $('changeEmailCode').value = '';
+        changeEmailSent = false;
+        $('requestChangeEmail').textContent = '发送验证码到新邮箱';
+        await loadAuthConfig();
+        showAuth('管理员邮箱已更新，请使用新邮箱重新登录。');
+      } else {
+        $('changeEmailStatus').textContent = authErrorMessage(payload);
+      }
+    } catch (error) {
+      if (error.unauthorized !== true) $('changeEmailStatus').textContent = '无法连接服务，请稍后重试。';
+    } finally {
+      button.disabled = false;
+      button.textContent = '确认更换';
+    }
   });
   $('refresh').addEventListener('click', function () { void load(); });
   $('copyReport').addEventListener('click', async function () {
@@ -499,12 +751,13 @@ export function dashboardHtml() {
     }
   });
 
-  if (token) {
-    setLoginBusy(true);
-    load().finally(function () { setLoginBusy(false); });
-  } else {
-    showAuth('');
-  }
+  loadAuthConfig().then(function () {
+    if (!emailLoginEnabled && !tokenLoginEnabled) {
+      showAuth('管理员登录尚未配置：缺少管理员邮箱/邮件服务或管理员令牌。');
+      return undefined;
+    }
+    return load();
+  });
 })();
 </script>
 </body>

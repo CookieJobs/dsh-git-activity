@@ -11,6 +11,24 @@ import {
   isTelemetryEvent,
 } from '../../telemetry-contract.js'
 import { dashboardHtml } from './dashboard.js'
+import {
+  clearSessionCookie,
+  createSession,
+  deleteAllSessions,
+  deleteCode,
+  deleteSession,
+  emailConfig,
+  getAdminEmail,
+  isValidEmail,
+  issueCode,
+  maskEmail,
+  normalizeEmail,
+  sendAuthEmail,
+  sessionCookie,
+  sessionEmail,
+  setAdminEmail,
+  verifyCode,
+} from './auth.js'
 import { addDays, assembleStats, renderReport } from './stats.js'
 
 const MAX_BODY_BYTES = 2048
@@ -312,13 +330,140 @@ async function handleIngest(request, env, now) {
   return new Response(null, { status: 204, headers: securityHeaders() })
 }
 
+async function handleAuthRequest(request, env, now, deps) {
+  const url = new URL(request.url)
+  const path = url.pathname
+  const method = request.method.toUpperCase()
+  const nowMs = now.getTime()
+  const secure = url.protocol === 'https:'
+  const sender = typeof deps.sendEmail === 'function' ? deps.sendEmail : sendAuthEmail
+  const methodNotAllowed = allow => jsonResponse(
+    { ok: false, error: 'method not allowed' }, 405, { allow },
+  )
+  try {
+    if (path === '/api/auth/config') {
+      if (method !== 'GET') return methodNotAllowed('GET')
+      const adminEmail = await getAdminEmail(env)
+      return jsonResponse({
+        ok: true,
+        auth: {
+          emailLoginEnabled: emailConfig(env) !== null && adminEmail !== '',
+          adminEmailHint: maskEmail(adminEmail),
+          tokenLoginEnabled: typeof env.ADMIN_TOKEN === 'string' && env.ADMIN_TOKEN !== '',
+        },
+      })
+    }
+    if (path === '/api/auth/request-login') {
+      if (method !== 'POST') return methodNotAllowed('POST')
+      const adminEmail = await getAdminEmail(env)
+      if (adminEmail === '' || emailConfig(env) === null) {
+        return jsonResponse({ ok: false, error: 'EMAIL_LOGIN_UNAVAILABLE' }, 503)
+      }
+      const issued = await issueCode(env, adminEmail, 'login', nowMs)
+      if (!issued.ok) {
+        return jsonResponse({ ok: false, error: 'RATE_LIMITED', retryAfter: issued.retryAfter }, 429)
+      }
+      try {
+        await sender(env, {
+          to: adminEmail,
+          subject: 'dsh-git-activity 看板登录验证码',
+          text: `你的看板登录验证码是 ${issued.code}，10 分钟内有效。\n如果不是你在登录，请忽略这封邮件。`,
+        })
+      } catch (error) {
+        await deleteCode(env, adminEmail, 'login')
+        console.error('telemetry login email failed:', error instanceof Error ? error.message : 'unknown error')
+        return jsonResponse({ ok: false, error: 'EMAIL_SEND_FAILED' }, 502)
+      }
+      return jsonResponse({ ok: true, sent: true })
+    }
+    if (path === '/api/auth/verify-login') {
+      if (method !== 'POST') return methodNotAllowed('POST')
+      const body = await readJsonBody(request)
+      const code = body !== null && typeof body === 'object' ? body.code : undefined
+      const adminEmail = await getAdminEmail(env)
+      if (adminEmail === '') {
+        return jsonResponse({ ok: false, error: 'EMAIL_LOGIN_UNAVAILABLE' }, 503)
+      }
+      const verified = await verifyCode(env, adminEmail, 'login', typeof code === 'string' ? code : '', nowMs)
+      if (!verified) return jsonResponse({ ok: false, error: 'INVALID_CODE' }, 400)
+      const session = await createSession(env, adminEmail, nowMs)
+      return jsonResponse(
+        { ok: true, email: maskEmail(adminEmail) },
+        200,
+        { 'set-cookie': sessionCookie(session.token, secure) },
+      )
+    }
+    if (path === '/api/auth/logout') {
+      if (method !== 'POST') return methodNotAllowed('POST')
+      await deleteSession(request, env)
+      return jsonResponse({ ok: true }, 200, { 'set-cookie': clearSessionCookie(secure) })
+    }
+    if (path === '/api/auth/change-email/request') {
+      if (method !== 'POST') return methodNotAllowed('POST')
+      const current = await sessionEmail(request, env, nowMs)
+      if (current === null) return jsonResponse({ ok: false, error: 'unauthorized' }, 401)
+      if (emailConfig(env) === null) {
+        return jsonResponse({ ok: false, error: 'EMAIL_LOGIN_UNAVAILABLE' }, 503)
+      }
+      const body = await readJsonBody(request)
+      const newEmail = normalizeEmail(body !== null && typeof body === 'object' ? body.newEmail : '')
+      if (!isValidEmail(newEmail)) return jsonResponse({ ok: false, error: 'INVALID_EMAIL' }, 400)
+      if (newEmail === current) return jsonResponse({ ok: false, error: 'SAME_EMAIL' }, 400)
+      const issued = await issueCode(env, newEmail, 'change_email', nowMs)
+      if (!issued.ok) {
+        return jsonResponse({ ok: false, error: 'RATE_LIMITED', retryAfter: issued.retryAfter }, 429)
+      }
+      try {
+        await sender(env, {
+          to: newEmail,
+          subject: 'dsh-git-activity 更换管理员邮箱验证码',
+          text: `你正在把 dsh-git-activity 看板管理员邮箱更换为 ${newEmail}。\n验证码：${issued.code}，10 分钟内有效。\n如果这不是你的操作，请忽略这封邮件。`,
+        })
+      } catch (error) {
+        await deleteCode(env, newEmail, 'change_email')
+        console.error('telemetry email-change mail failed:', error instanceof Error ? error.message : 'unknown error')
+        return jsonResponse({ ok: false, error: 'EMAIL_SEND_FAILED' }, 502)
+      }
+      return jsonResponse({ ok: true, sent: true })
+    }
+    if (path === '/api/auth/change-email/verify') {
+      if (method !== 'POST') return methodNotAllowed('POST')
+      const current = await sessionEmail(request, env, nowMs)
+      if (current === null) return jsonResponse({ ok: false, error: 'unauthorized' }, 401)
+      const body = await readJsonBody(request)
+      const newEmail = normalizeEmail(body !== null && typeof body === 'object' ? body.newEmail : '')
+      const code = body !== null && typeof body === 'object' ? body.code : undefined
+      if (!isValidEmail(newEmail)) return jsonResponse({ ok: false, error: 'INVALID_EMAIL' }, 400)
+      const verified = await verifyCode(
+        env, newEmail, 'change_email', typeof code === 'string' ? code : '', nowMs,
+      )
+      if (!verified) return jsonResponse({ ok: false, error: 'INVALID_CODE' }, 400)
+      await setAdminEmail(env, newEmail, nowMs)
+      await deleteAllSessions(env)
+      return jsonResponse(
+        { ok: true, reloginRequired: true, email: maskEmail(newEmail) },
+        200,
+        { 'set-cookie': clearSessionCookie(secure) },
+      )
+    }
+    return jsonResponse({ ok: false, error: 'not found' }, 404)
+  } catch (error) {
+    if (error instanceof HttpError) {
+      return jsonResponse({ ok: false, error: error.code, message: error.message }, error.status)
+    }
+    console.error('telemetry auth failed:', error instanceof Error ? error.message : 'unknown error')
+    return jsonResponse({ ok: false, error: 'INTERNAL' }, 500)
+  }
+}
+
 /**
  * Route one request.
  * @param {Request} request
  * @param {{ DB: D1Database, ADMIN_TOKEN?: string }} env
  * @param {Date} [now] Injectable clock for tests/local previews.
+ * @param {{ sendEmail?: Function }} [deps] Injectable email sender for tests.
  */
-export async function handleRequest(request, env, now = new Date()) {
+export async function handleRequest(request, env, now = new Date(), deps = {}) {
   const url = new URL(request.url)
   const path = url.pathname
   const method = request.method.toUpperCase()
@@ -343,19 +488,26 @@ export async function handleRequest(request, env, now = new Date()) {
     if (method !== 'GET') return textResponse('method not allowed', 405, 'text/plain; charset=utf-8', { allow: 'GET' })
     return htmlResponse(dashboardHtml())
   }
+  if (path.startsWith('/api/auth/')) {
+    return handleAuthRequest(request, env, now, deps)
+  }
   if (path === '/api/stats' || path === '/api/report.md') {
     if (method !== 'GET') return jsonResponse({ ok: false, error: 'method not allowed' }, 405, { allow: 'GET' })
-    if (typeof env.ADMIN_TOKEN !== 'string' || env.ADMIN_TOKEN === '') {
-      return jsonResponse({ ok: false, error: 'ADMIN_TOKEN is not configured' }, 503)
-    }
-    if (!authorizedAdmin(request, env)) {
-      return jsonResponse(
-        { ok: false, error: 'unauthorized' },
-        401,
-        { 'www-authenticate': 'Bearer realm="dsh-git-activity-telemetry"' },
-      )
-    }
     try {
+      const tokenEnabled = typeof env.ADMIN_TOKEN === 'string' && env.ADMIN_TOKEN !== ''
+      const adminEmail = await getAdminEmail(env)
+      if (!tokenEnabled && adminEmail === '') {
+        return jsonResponse({ ok: false, error: 'admin authentication is not configured' }, 503)
+      }
+      const authorized = (tokenEnabled && authorizedAdmin(request, env))
+        || (await sessionEmail(request, env, now.getTime())) !== null
+      if (!authorized) {
+        return jsonResponse(
+          { ok: false, error: 'unauthorized' },
+          401,
+          { 'www-authenticate': 'Bearer realm="dsh-git-activity-telemetry"' },
+        )
+      }
       const stats = await readStats(env, now)
       if (path === '/api/report.md') {
         return textResponse(renderReport(stats), 200, 'text/markdown; charset=utf-8')

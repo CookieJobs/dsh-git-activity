@@ -50,7 +50,8 @@ dsh-git-activity 的核心功能（读取本地 Git、看板、Agent 工具、�
 
 ## 在哪里看
 
-- **私有看板**：Cloudflare 采集端根地址（默认是 `https://git-activity-metrics.pages.dev/`；自建可为 Pages Functions 或 Worker）。打开后输入管理员令牌，数据接口为 `/api/stats`，Markdown 报告为 `/api/report.md`；两者都要求 `Authorization: Bearer <ADMIN_TOKEN>`。
+- **私有看板**：Cloudflare 采集端根地址（默认是 `https://git-activity-metrics.pages.dev/`；自建可为 Pages Functions 或 Worker）。配置邮件服务后，输入当前管理员邮箱收到的一次性验证码即可登录（无需管理员令牌）；未配置邮件服务时页面提供管理员令牌备用登录。登录后可在看板内点“更换邮箱”，向新邮箱发送并验证验证码后才更新管理员邮箱，同时所有现有登录失效。
+- 看板数据接口 `/api/stats` 和 Markdown 报告 `/api/report.md` 接受邮箱登录会话，或 `Authorization: Bearer <ADMIN_TOKEN>`（周报脚本使用后者）。
 - **每周汇总**：在 DSH 的自动化任务里运行：
 
   ```sh

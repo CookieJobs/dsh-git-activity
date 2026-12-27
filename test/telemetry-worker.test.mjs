@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { handleRequest, validateTelemetryPayload } from '../telemetry-worker/src/app.js'
+import { sendAuthEmail } from '../telemetry-worker/src/auth.js'
 import { dashboardHtml } from '../telemetry-worker/src/dashboard.js'
 import { buildStats, renderReport } from '../telemetry-worker/src/stats.js'
 
@@ -269,4 +270,137 @@ test('worker stores validated events and protects stats behind the admin token',
   assert.equal(report.status, 200)
   assert.match(report.headers.get('content-type'), /text\/markdown/)
   assert.match(await report.text(), /次日回访：50%/)
+})
+
+test('email login codes authenticate the dashboard and changing email requires a verified new address', {
+  skip: DatabaseSync === undefined ? 'node:sqlite is unavailable' : false,
+}, async () => {
+  const db = new DatabaseSync(':memory:')
+  db.exec(readFileSync(new URL('../telemetry-worker/schema.sql', import.meta.url), 'utf8'))
+  const env = {
+    DB: d1FromSqlite(db),
+    ADMIN_TOKEN: 'test-secret',
+    ADMIN_EMAIL: '731226012@qq.com',
+    EMAIL_PROVIDER: 'resend',
+    RESEND_API_KEY: 're_test_key',
+    EMAIL_FROM: 'sender@example.com',
+  }
+  const sent = []
+  const deps = {
+    sendEmail: async (_env, message) => {
+      sent.push(message)
+      return true
+    },
+  }
+
+  async function call(method, path, body, headers = {}) {
+    return handleRequest(
+      request(method, path, body, headers),
+      env,
+      new Date('2026-12-27T10:00:00Z'),
+      deps,
+    )
+  }
+  function codeFrom(message) {
+    const match = /\b(\d{6})\b/.exec(message.text)
+    assert.ok(match, 'email contains a six-digit code')
+    return match[1]
+  }
+
+  const config = await call('GET', '/api/auth/config')
+  const authConfig = (await config.json()).auth
+  assert.equal(authConfig.emailLoginEnabled, true)
+  assert.equal(authConfig.adminEmailHint, '7***@qq.com')
+  assert.equal(authConfig.tokenLoginEnabled, true)
+
+  const requested = await call('POST', '/api/auth/request-login', {})
+  assert.equal(requested.status, 200)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].to, '731226012@qq.com')
+  const loginCode = codeFrom(sent[0])
+
+  const rateLimited = await call('POST', '/api/auth/request-login', {})
+  assert.equal(rateLimited.status, 429)
+  assert.ok((await rateLimited.json()).retryAfter > 0)
+
+  const wrong = await call('POST', '/api/auth/verify-login', { code: '000000' === loginCode ? '111111' : '000000' })
+  assert.equal(wrong.status, 400)
+
+  const verified = await call('POST', '/api/auth/verify-login', { code: loginCode })
+  assert.equal(verified.status, 200)
+  const setCookie = verified.headers.get('set-cookie')
+  assert.match(setCookie, /^ga_admin_session=/)
+  assert.match(setCookie, /HttpOnly/)
+  const cookie = setCookie.split(';')[0]
+  const reused = await call('POST', '/api/auth/verify-login', { code: loginCode })
+  assert.equal(reused.status, 400)
+
+  const statsWithCookie = await call('GET', '/api/stats', undefined, { cookie })
+  assert.equal(statsWithCookie.status, 200)
+  const reportWithCookie = await call('GET', '/api/report.md', undefined, { cookie })
+  assert.equal(reportWithCookie.status, 200)
+
+  const unauthenticatedChange = await call('POST', '/api/auth/change-email/request', { newEmail: 'new@example.com' })
+  assert.equal(unauthenticatedChange.status, 401)
+  const changeRequested = await call('POST', '/api/auth/change-email/request', { newEmail: 'new@example.com' }, { cookie })
+  assert.equal(changeRequested.status, 200)
+  assert.equal(sent[1].to, 'new@example.com')
+  const changeCode = codeFrom(sent[1])
+
+  const changed = await call('POST', '/api/auth/change-email/verify', {
+    newEmail: 'new@example.com', code: changeCode,
+  }, { cookie })
+  assert.equal(changed.status, 200)
+  assert.equal((await changed.json()).reloginRequired, true)
+  assert.equal((await call('GET', '/api/stats', undefined, { cookie })).status, 401)
+
+  const newConfig = (await (await call('GET', '/api/auth/config')).json()).auth
+  assert.equal(newConfig.adminEmailHint, 'n***@example.com')
+  const loginAgain = await call('POST', '/api/auth/request-login', {})
+  assert.equal(loginAgain.status, 200)
+  assert.equal(sent[2].to, 'new@example.com')
+  const verifiedAgain = await call('POST', '/api/auth/verify-login', { code: codeFrom(sent[2]) })
+  const newCookie = verifiedAgain.headers.get('set-cookie').split(';')[0]
+  assert.equal((await call('GET', '/api/stats', undefined, { cookie: newCookie })).status, 200)
+
+  const logout = await call('POST', '/api/auth/logout', undefined, { cookie: newCookie })
+  assert.equal(logout.status, 200)
+  assert.match(logout.headers.get('set-cookie'), /Max-Age=0/)
+  assert.equal((await call('GET', '/api/stats', undefined, { cookie: newCookie })).status, 401)
+})
+
+test('email provider configuration sends the expected Resend or Brevo payload', async () => {
+  const calls = []
+  const fakeFetch = async (url, init) => {
+    calls.push({ url, init })
+    return { ok: true, status: 200 }
+  }
+  await sendAuthEmail({
+    EMAIL_PROVIDER: 'resend',
+    RESEND_API_KEY: 're_test',
+    EMAIL_FROM: 'sender@example.com',
+  }, { to: 'admin@example.com', subject: 'Subject', text: 'Body' }, fakeFetch)
+  assert.equal(calls[0].url, 'https://api.resend.com/emails')
+  assert.equal(calls[0].init.headers.authorization, 'Bearer re_test')
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    from: 'sender@example.com',
+    to: ['admin@example.com'],
+    subject: 'Subject',
+    text: 'Body',
+  })
+
+  await sendAuthEmail({
+    EMAIL_PROVIDER: 'brevo',
+    BREVO_API_KEY: 'brevo_test',
+    EMAIL_FROM: 'sender@example.com',
+    EMAIL_FROM_NAME: 'DSH',
+  }, { to: 'admin@example.com', subject: 'Subject', text: 'Body' }, fakeFetch)
+  assert.equal(calls[1].url, 'https://api.brevo.com/v3/smtp/email')
+  assert.equal(calls[1].init.headers['api-key'], 'brevo_test')
+  assert.deepEqual(JSON.parse(calls[1].init.body), {
+    sender: { email: 'sender@example.com', name: 'DSH' },
+    to: [{ email: 'admin@example.com' }],
+    subject: 'Subject',
+    textContent: 'Body',
+  })
 })

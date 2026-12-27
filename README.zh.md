@@ -170,7 +170,7 @@ Agent 会用 `schedule_create` 建一个调用 `git_activity_digest` 的任务�
 
 - **默认开启，不弹窗也不要求操作。** 用户正常使用插件即可；首次启动生成随机安装 ID，发送插件/DSH 版本、粗粒度平台、允许的功能事件和每天最多一次心跳。**不会发送**仓库名、路径、提交、分支、会话标题、提示词或文件内容。
 - 关闭方式只有配置：在 profile 里设 `telemetry: false`（或 `telemetry.enabled: false`）即可彻底停止发送；已有的匿名历史记录不会被自动删除。
-- 默认发送到项目维护者部署的官方 Cloudflare Pages Functions + D1；自建采集端时用 `telemetry.endpoint` 覆盖，数据才会进入你自己的账号。私有看板需要管理员令牌，不接入任何第三方分析平台。
+- 默认发送到项目维护者部署的官方 Cloudflare Pages Functions + D1；自建采集端时用 `telemetry.endpoint` 覆盖，数据才会进入你自己的账号。私有看板支持管理员邮箱验证码登录，邮件服务未配置时保留管理员令牌备用；不接入任何第三方分析平台。
 - 这不是下载量，也不是精确人数：包含插件自动上报过的匿名安装。公共接收端无法验证来源，可能混入伪造请求；重装会生成新安装记录，关闭统计也不会删除历史匿名记录。样本量小时请谨慎解读留存和功能占比。
 
 完整字段、事件白名单、留存口径和查看方式见 [docs/TELEMETRY.zh.md](docs/TELEMETRY.zh.md)；采集端部署见 [telemetry-worker/README.md](telemetry-worker/README.md)。

@@ -106,6 +106,7 @@ checkSyntax('scripts/telemetry-report.mjs')
 for (const file of [
   'telemetry-worker/src/index.js',
   'telemetry-worker/src/app.js',
+  'telemetry-worker/src/auth.js',
   'telemetry-worker/src/stats.js',
   'telemetry-worker/src/dashboard.js',
   'telemetry-worker/functions/[[path]].js',

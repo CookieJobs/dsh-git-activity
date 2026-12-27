@@ -39,3 +39,35 @@ CREATE TABLE IF NOT EXISTS daily_features (
 
 CREATE INDEX IF NOT EXISTS idx_daily_features_day_feature
   ON daily_features (day, feature);
+
+-- Small key/value settings (currently only admin_email).
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- Hashed one-time codes for passwordless dashboard login and email changes.
+CREATE TABLE IF NOT EXISTS auth_codes (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_codes_email_purpose
+  ON auth_codes (email, purpose, created_at);
+
+-- Hashed admin browser sessions.
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_expires
+  ON sessions (expires_at);

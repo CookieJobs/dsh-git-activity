@@ -1,6 +1,6 @@
 # dsh-git-activity 匿名统计采集端
 
-这是可选的 Cloudflare 采集服务，接收 `dsh-git-activity` 新版插件自动发送的匿名事件，并提供一个需要管理员令牌的私有看板。匿名统计默认开启、可在插件配置关闭；核心 Git 看板不依赖它。
+这是可选的 Cloudflare 采集服务，接收 `dsh-git-activity` 新版插件自动发送的匿名事件，并提供一个私有看板。看板支持管理员邮箱验证码登录；邮件服务尚未配置时保留管理员令牌作为备用。匿名统计默认开启、可在插件配置关闭；核心 Git 看板不依赖它。
 
 同一个请求处理代码可以运行成两种 Cloudflare 形态，共用同一个 D1：
 
@@ -13,9 +13,15 @@
 | --- | --- | --- |
 | `POST /v1/events` | 无（只接受白名单匿名事件） | 接收一次心跳或功能事件，限制请求体、类型与字段 |
 | `GET /healthz` | 无 | 健康检查 |
-| `GET /`、`GET /admin` | 无 | 静态看板外壳；数据必须凭令牌读取 |
-| `GET /api/stats` | `Authorization: Bearer <ADMIN_TOKEN>` | 看板 JSON 数据 |
-| `GET /api/report.md` | 同上 | Markdown 周报 |
+| `GET /`、`GET /admin` | 无 | 静态看板外壳；加载后凭登录会话读取数据 |
+| `GET /api/auth/config` | 无 | 是否启用邮箱登录、脱敏的管理员邮箱提示、令牌登录是否可用 |
+| `POST /api/auth/request-login` | 无 | 向当前绑定的管理员邮箱发送一次性登录验证码 |
+| `POST /api/auth/verify-login` | 无 | 验证验证码并签发 HttpOnly 会话 cookie |
+| `POST /api/auth/logout` | 可选会话 | 清除当前会话 |
+| `POST /api/auth/change-email/request` | 邮箱登录会话 | 向新邮箱发送更换管理员邮箱的验证码 |
+| `POST /api/auth/change-email/verify` | 邮箱登录会话 | 验证新邮箱验证码，更新管理员邮箱并使所有现有会话失效 |
+| `GET /api/stats` | 邮箱登录会话或 `Authorization: Bearer <ADMIN_TOKEN>` | 看板 JSON 数据 |
+| `GET /api/report.md` | 同上 | Markdown 周报（定时脚本通常用令牌） |
 
 采集端自己按 UTC 给事件记日期。一次事件只包含随机安装 UUID、白名单事件名、插件/DSH 版本、粗粒度平台；不会出现仓库、路径、提交、分支、会话标题或文件内容。详细边界见 [docs/TELEMETRY.zh.md](../docs/TELEMETRY.zh.md)。
 
@@ -37,10 +43,28 @@ node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('h
 
 # 粘贴上一步生成的令牌：
 npx wrangler pages secret put ADMIN_TOKEN --project-name git-activity-metrics
+
+# 初始管理员邮箱（只在首次登录/尚未在设置里更换时使用；不要写进仓库）
+printf '%s' 'you@example.com' | npx wrangler pages secret put ADMIN_EMAIL --project-name git-activity-metrics
+
+# 启用邮箱验证码登录（选择 Resend 或 Brevo 之一，并验证发件人/域名）
+printf '%s' 'brevo' | npx wrangler pages secret put EMAIL_PROVIDER --project-name git-activity-metrics
+printf '%s' 'sender@example.com' | npx wrangler pages secret put EMAIL_FROM --project-name git-activity-metrics
+printf '%s' 'brevo-api-key' | npx wrangler pages secret put BREVO_API_KEY --project-name git-activity-metrics
+# 或者：EMAIL_PROVIDER=resend、RESEND_API_KEY=...
+
 npx wrangler pages deploy public --project-name git-activity-metrics --branch main --commit-dirty=true
 ```
 
-部署输出给出 `https://git-activity-metrics.pages.dev`（或预览 URL；官方默认使用这个生产地址）。看板就在根地址，输入 `ADMIN_TOKEN` 即可查看。首次部署后 `pages.dev` 的 TLS 可能需要几分钟才生效；选择项目名时也应留意当前网络/代理对该域名的可达性。
+部署输出给出 `https://git-activity-metrics.pages.dev`（或预览 URL；官方默认使用这个生产地址）。启用邮件服务后，在根地址输入当前管理员邮箱收到的一次性验证码即可登录；没有邮件服务时可在页面展开“使用管理员令牌登录”。首次部署后 `pages.dev` 的 TLS 可能需要几分钟才生效；选择项目名时也应留意当前网络/代理对该域名的可达性。
+
+### 看板登录与更换邮箱
+
+- 初始管理员邮箱从 `ADMIN_EMAIL` 读取；首次通过验证码登录后，它不会写入仓库，而是保存在 D1 的 `settings` 表；之后在 `ADMIN_EMAIL` 里改值不会覆盖已通过界面更换的邮箱。
+- 每次登录都会向当前绑定的管理员邮箱发送一个新的 6 位验证码；验证码 10 分钟过期、最多 5 次尝试、30 秒内不能重复发送。验证码与会话令牌只以 SHA-256 哈希存入 D1。
+- 邮件发送失败或服务商未配置时，邮箱登录不可用，页面保留管理员令牌备用登录；`/api/report.md` 定时脚本始终可用本机 `ADMIN_TOKEN`。
+- 登录后点“更换邮箱”，输入新邮箱并请求验证码；新邮箱收到并提交正确验证码后才会更新管理员邮箱，同时所有现有会话失效，需要用新邮箱重新登录。旧邮箱不会收到本次通知。
+- 支持 `EMAIL_PROVIDER=brevo`（`BREVO_API_KEY`）或 `resend`（`RESEND_API_KEY`），都需要先用服务商验证 `EMAIL_FROM` 发件地址/域名；不同服务商对无自定义域名发信的限制不同。
 
 `wrangler.toml` 只作为本机部署配置存在，不提交到 git；仓库里提交的是 `wrangler.pages.toml.example`。
 
@@ -60,11 +84,11 @@ npx wrangler deploy --config wrangler.worker.toml
 npx wrangler secret put ADMIN_TOKEN --config wrangler.worker.toml
 ```
 
-Workers 与 Pages 可以指向同一个 D1 和同一个管理员令牌；也可以只保留其中一个。
+Workers 与 Pages 可以指向同一个 D1 和同一组管理员凭据；也可以只保留其中一个。若用纯 Workers，除了 `ADMIN_TOKEN`，也需要用 `wrangler secret put` 配 `ADMIN_EMAIL` 与邮件服务密钥。
 
-## 本机保存管理员凭据
+## 本机保存周报脚本凭据
 
-为了让定时汇总脚本无需在对话里暴露令牌，把下面内容写到仓库外，权限 600：
+看板日常使用邮箱验证码登录；定时汇总脚本仍使用本机管理员令牌，无需在对话里暴露令牌。把下面内容写到仓库外，权限 600：
 
 ```json
 {

@@ -50,7 +50,8 @@ The exact event allowlist lives in [telemetry-contract.js](../telemetry-contract
 
 ## Where to view it
 
-- **Private dashboard**: the Cloudflare collector root URL (default `https://git-activity-metrics.pages.dev/`; self-hosted Pages Functions or Worker otherwise). Enter the admin token to view `/api/stats`; `/api/report.md` returns the Markdown report. Both require `Authorization: Bearer <ADMIN_TOKEN>`.
+- **Private dashboard**: the Cloudflare collector root URL (default `https://git-activity-metrics.pages.dev/`; self-hosted Pages Functions or Worker otherwise). With an email provider configured, enter the one-time code sent to the current admin email — no admin token needed. Without email delivery configured, an admin-token fallback remains on the login page. After signing in, **Change email** sends a code to the new address; the admin email changes only after that code is verified, and all existing sessions are invalidated.
+- `/api/stats` and `/api/report.md` accept an email-login session or `Authorization: Bearer <ADMIN_TOKEN>` (the scheduled report script uses the latter).
 - **Weekly summary**: run this from a DSH automation task:
 
   ```sh
