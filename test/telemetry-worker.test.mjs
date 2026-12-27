@@ -169,6 +169,8 @@ test('dashboard shell exposes email login, a token fallback and privacy copy wit
   assert.match(html, /使用管理员令牌登录/)
   assert.match(html, /隐私边界/)
   assert.match(html, /noindex, nofollow/)
+  assert.match(html, /id="chartTooltip"/)
+  assert.match(html, /悬停或点按柱子看数值/)
   assert.doesNotMatch(html, new RegExp(INSTALL_A))
 })
 

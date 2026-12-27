@@ -138,11 +138,31 @@ export function dashboardHtml() {
   .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
   .sub { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
   .badge { flex: none; padding: 3px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .chart-wrap { position: relative; }
   .chart { display: flex; align-items: flex-end; gap: 3px; height: 185px; padding-top: 8px; }
   .bar { flex: 1 1 0; height: 100%; min-width: 2px; display: flex; align-items: flex-end; border-radius: 4px 4px 2px 2px; }
   .bar span { display: block; width: 100%; min-height: 2px; border-radius: 4px 4px 2px 2px; background: linear-gradient(180deg, var(--accent-2), var(--accent)); transition: filter 140ms ease; }
   .bar.zero span { background: var(--border); }
-  .bar:hover span { filter: brightness(1.12); }
+  .bar:hover span, .bar.active span { filter: brightness(1.12); }
+  .bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .chart-tooltip {
+    position: absolute;
+    z-index: 5;
+    min-width: 132px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    background: var(--text);
+    color: var(--surface);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.24);
+    font-size: 12px;
+    line-height: 1.45;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .chart-tooltip[hidden] { display: none; }
+  .chart-tooltip .tip-date { margin-bottom: 4px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .chart-tooltip .tip-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; opacity: 0.86; }
+  .chart-tooltip .tip-row strong { font-weight: 700; font-variant-numeric: tabular-nums; opacity: 1; }
   .axis { display: flex; justify-content: space-between; margin-top: 8px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
   .chart-summary { margin-top: 8px; color: var(--muted); font-size: 12px; }
   .chart-details { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
@@ -249,10 +269,13 @@ export function dashboardHtml() {
       <div class="grid">
         <section class="panel">
           <div class="panel-head">
-            <div><h2>近 30 天活跃安装</h2><p class="sub">每天至少收到一次心跳或功能事件的匿名安装数（按 UTC 日统计）</p></div>
+            <div><h2>近 30 天活跃安装</h2><p class="sub">每天至少收到一次心跳或功能事件的匿名安装数（按 UTC 日统计；悬停或点按柱子看数值）</p></div>
             <span id="range" class="badge"></span>
           </div>
-          <div id="chart" class="chart" role="img" aria-label="近 30 天每日活跃安装柱状图"></div>
+          <div class="chart-wrap">
+            <div id="chart" class="chart" role="group" aria-label="近 30 天每日活跃安装柱状图"></div>
+            <div id="chartTooltip" class="chart-tooltip" role="status" hidden></div>
+          </div>
           <div id="chartSummary" class="chart-summary"></div>
           <div class="axis"><span id="axisStart"></span><span id="axisEnd"></span></div>
           <details class="chart-details">
@@ -307,6 +330,7 @@ export function dashboardHtml() {
   var adminEmailHint = '';
   var loginCodeSent = false;
   var changeEmailSent = false;
+  var activeChartBar = null;
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -455,9 +479,46 @@ export function dashboardHtml() {
     });
   }
 
+  function hideChartTip() {
+    var tip = $('chartTooltip');
+    if (tip) tip.hidden = true;
+    if (activeChartBar) activeChartBar.classList.remove('active');
+    activeChartBar = null;
+  }
+
+  function showChartTip(bar, item) {
+    var tip = $('chartTooltip');
+    if (!tip) return;
+    if (activeChartBar && activeChartBar !== bar) activeChartBar.classList.remove('active');
+    activeChartBar = bar;
+    bar.classList.add('active');
+    clear(tip);
+    tip.appendChild(el('div', 'tip-date', item.day + '（UTC）'));
+    var rows = [['活跃安装', item.active], ['新安装', item.newInstalls]];
+    rows.forEach(function (pair) {
+      var row = el('div', 'tip-row');
+      row.appendChild(el('span', '', pair[0]));
+      row.appendChild(el('strong', '', fmt(pair[1])));
+      tip.appendChild(row);
+    });
+    tip.hidden = false;
+    var wrap = bar.parentNode;
+    var fill = bar.firstElementChild;
+    var fillHeight = fill ? fill.offsetHeight : 0;
+    var barTop = bar.offsetTop + bar.offsetHeight - fillHeight;
+    var top = barTop - tip.offsetHeight - 8;
+    if (top < 4) top = 4;
+    var left = bar.offsetLeft + bar.offsetWidth / 2 - tip.offsetWidth / 2;
+    var maxLeft = Math.max(0, wrap.clientWidth - tip.offsetWidth);
+    left = Math.max(0, Math.min(left, maxLeft));
+    tip.style.left = Math.round(left) + 'px';
+    tip.style.top = Math.round(top) + 'px';
+  }
+
   function renderChart(stats) {
     var chart = clear($('chart'));
     var dailyRows = clear($('dailyRows'));
+    hideChartTip();
     var days = Array.isArray(stats.activeByDay) ? stats.activeByDay : [];
     var max = 0;
     var peak = null;
@@ -473,7 +534,15 @@ export function dashboardHtml() {
     var scale = Math.max(1, max);
     days.forEach(function (item) {
       var bar = el('div', 'bar' + (item.active === 0 ? ' zero' : ''));
-      bar.title = item.day + '：' + item.active + ' 个活跃安装，' + item.newInstalls + ' 个新安装';
+      var label = item.day + '（UTC）：' + item.active + ' 个活跃安装，' + item.newInstalls + ' 个新安装';
+      bar.setAttribute('tabindex', '0');
+      bar.setAttribute('role', 'img');
+      bar.setAttribute('aria-label', label);
+      bar.addEventListener('mouseenter', function () { showChartTip(bar, item); });
+      bar.addEventListener('mouseleave', function () { if (activeChartBar === bar) hideChartTip(); });
+      bar.addEventListener('focus', function () { showChartTip(bar, item); });
+      bar.addEventListener('blur', function () { if (activeChartBar === bar) hideChartTip(); });
+      bar.addEventListener('click', function () { showChartTip(bar, item); });
       var fill = el('span');
       fill.style.height = item.active === 0 ? '2px' : Math.max(3, Math.round((item.active / scale) * 100)) + '%';
       bar.appendChild(fill);
@@ -750,6 +819,18 @@ export function dashboardHtml() {
       }
     }
   });
+  document.addEventListener('click', function (event) {
+    var node = event.target;
+    while (node && node !== document) {
+      if (node.classList && node.classList.contains('bar')) return;
+      node = node.parentNode;
+    }
+    hideChartTip();
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape') hideChartTip();
+  });
+  window.addEventListener('resize', hideChartTip);
 
   loadAuthConfig().then(function () {
     if (!emailLoginEnabled && !tokenLoginEnabled) {
