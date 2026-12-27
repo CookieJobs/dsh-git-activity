@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { handleRequest, validateTelemetryPayload } from '../telemetry-worker/src/app.js'
-import { sendAuthEmail } from '../telemetry-worker/src/auth.js'
+import { emailConfig, sendAuthEmail } from '../telemetry-worker/src/auth.js'
 import { dashboardHtml } from '../telemetry-worker/src/dashboard.js'
+import { probeSmtp, sendSmtpMail, smtpInternals } from '../telemetry-worker/src/smtp.js'
 import { buildStats, renderReport } from '../telemetry-worker/src/stats.js'
 
 let DatabaseSync
@@ -403,4 +404,107 @@ test('email provider configuration sends the expected Resend or Brevo payload', 
     subject: 'Subject',
     textContent: 'Body',
   })
+})
+
+function smtpFakeSocket() {
+  const commands = []
+  let controller
+  let stage = 'greeting'
+  const encoder = new TextEncoder()
+  const socket = {
+    opened: Promise.resolve(),
+    closed: Promise.resolve(),
+    readable: new ReadableStream({
+      start(value) {
+        controller = value
+        controller.enqueue(encoder.encode('220 smtp.test ESMTP\r\n'))
+      },
+    }),
+    writable: new WritableStream({
+      write(chunk) {
+        const text = new TextDecoder().decode(chunk)
+        commands.push(text)
+        const send = line => controller.enqueue(encoder.encode(`${line}\r\n`))
+        if (text.startsWith('EHLO ')) {
+          controller.enqueue(encoder.encode('250-smtp.test\r\n250 AUTH LOGIN\r\n'))
+        } else if (text.startsWith('AUTH LOGIN')) {
+          stage = 'username'
+          send('334 VXNlcm5hbWU6')
+        } else if (stage === 'username') {
+          stage = 'password'
+          send('334 UGFzc3dvcmQ6')
+        } else if (stage === 'password') {
+          stage = 'authenticated'
+          send('235 2.7.0 Authentication successful')
+        } else if (text.startsWith('MAIL FROM:')) {
+          send('250 OK')
+        } else if (text.startsWith('RCPT TO:')) {
+          send('250 OK')
+        } else if (text.startsWith('DATA')) {
+          stage = 'data'
+          send('354 End data with <CR><LF>.<CR><LF>')
+        } else if (stage === 'data' && text.endsWith('\r\n.\r\n')) {
+          stage = 'sent'
+          send('250 2.0.0 queued')
+        } else if (text.startsWith('QUIT')) {
+          send('221 Bye')
+        } else {
+          send('250 OK')
+        }
+      },
+    }),
+    close() {
+      try { controller.close() } catch { /* already closed */ }
+      return Promise.resolve()
+    },
+  }
+  return { socket, commands }
+}
+
+test('self-hosted SMTP client speaks implicit TLS, AUTH LOGIN and DATA to smtp.qq.com', async () => {
+  const fake = smtpFakeSocket()
+  let connection
+  const connectImpl = (address, options) => {
+    connection = { address, options }
+    return fake.socket
+  }
+  const config = emailConfig({
+    EMAIL_PROVIDER: 'smtp',
+    EMAIL_FROM: '731226012@qq.com',
+    SMTP_AUTH_CODE: 'auth-code',
+  })
+  assert.equal(config.provider, 'smtp')
+  assert.equal(config.host, 'smtp.qq.com')
+  assert.equal(config.port, 465)
+  assert.equal(config.username, '731226012@qq.com')
+
+  const result = await sendSmtpMail({
+    host: config.host,
+    port: config.port,
+    username: config.username,
+    password: config.authCode,
+    from: config.from,
+    to: '731226012@qq.com',
+    subject: '看板登录验证码',
+    text: '你的验证码是 123456',
+    connectImpl,
+  })
+  assert.equal(result.ok, true)
+  assert.deepEqual(connection, {
+    address: { hostname: 'smtp.qq.com', port: 465 },
+    options: { secureTransport: 'on' },
+  })
+  assert.ok(fake.commands.some(line => line === 'MAIL FROM:<731226012@qq.com>\r\n'))
+  assert.ok(fake.commands.some(line => line === 'RCPT TO:<731226012@qq.com>\r\n'))
+  assert.ok(fake.commands.some(line => line.endsWith('\r\n.\r\n')))
+  assert.equal(smtpInternals.addressOf('DSH <sender@example.com>'), 'sender@example.com')
+  assert.equal(smtpInternals.dotStuff('.first\r\n. second').startsWith('..first'), true)
+})
+
+test('SMTP connectivity probe reads greeting and EHLO without credentials', async () => {
+  const fake = smtpFakeSocket()
+  const result = await probeSmtp({ connectImpl: () => fake.socket })
+  assert.match(result.greeting, /220 smtp.test/)
+  assert.equal(result.port, 465)
+  assert.equal(fake.commands.some(line => line.startsWith('AUTH')), false)
 })

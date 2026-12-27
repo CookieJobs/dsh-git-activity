@@ -29,6 +29,7 @@ import {
   setAdminEmail,
   verifyCode,
 } from './auth.js'
+import { probeSmtp } from './smtp.js'
 import { addDays, assembleStats, renderReport } from './stats.js'
 
 const MAX_BODY_BYTES = 2048
@@ -352,6 +353,32 @@ async function handleAuthRequest(request, env, now, deps) {
           tokenLoginEnabled: typeof env.ADMIN_TOKEN === 'string' && env.ADMIN_TOKEN !== '',
         },
       })
+    }
+    if (path === '/api/auth/smtp-probe') {
+      if (method !== 'GET') return methodNotAllowed('GET')
+      if (!authorizedAdmin(request, env)) {
+        return jsonResponse({ ok: false, error: 'unauthorized' }, 401)
+      }
+      try {
+        const configuredPort = Number.parseInt(String(env.SMTP_PORT ?? ''), 10)
+        const port = Number.isInteger(configuredPort) && configuredPort > 0 && configuredPort <= 65535
+          ? configuredPort : 465
+        const result = await probeSmtp({
+          host: typeof env.SMTP_HOST === 'string' && env.SMTP_HOST.trim() !== ''
+            ? env.SMTP_HOST.trim()
+            : 'smtp.qq.com',
+          port,
+          timeoutMs: 15000,
+        })
+        return jsonResponse({ ok: true, ...result })
+      } catch (error) {
+        console.error('telemetry smtp probe failed:', error instanceof Error ? error.message : 'unknown error')
+        return jsonResponse({
+          ok: false,
+          error: 'SMTP_PROBE_FAILED',
+          message: error instanceof Error ? error.message : 'unknown error',
+        }, 502)
+      }
     }
     if (path === '/api/auth/request-login') {
       if (method !== 'POST') return methodNotAllowed('POST')

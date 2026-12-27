@@ -47,11 +47,12 @@ npx wrangler pages secret put ADMIN_TOKEN --project-name git-activity-metrics
 # 初始管理员邮箱（只在首次登录/尚未在设置里更换时使用；不要写进仓库）
 printf '%s' 'you@example.com' | npx wrangler pages secret put ADMIN_EMAIL --project-name git-activity-metrics
 
-# 启用邮箱验证码登录（选择 Resend 或 Brevo 之一，并验证发件人/域名）
-printf '%s' 'brevo' | npx wrangler pages secret put EMAIL_PROVIDER --project-name git-activity-metrics
-printf '%s' 'sender@example.com' | npx wrangler pages secret put EMAIL_FROM --project-name git-activity-metrics
-printf '%s' 'brevo-api-key' | npx wrangler pages secret put BREVO_API_KEY --project-name git-activity-metrics
-# 或者：EMAIL_PROVIDER=resend、RESEND_API_KEY=...
+# 启用邮箱验证码登录。推荐直接用 QQ 邮箱 SMTP：
+# 需要先在 QQ 邮箱设置里开启 SMTP 服务并生成“授权码”（不是 QQ 登录密码）。
+printf '%s' 'smtp' | npx wrangler pages secret put EMAIL_PROVIDER --project-name git-activity-metrics
+printf '%s' '731226012@qq.com' | npx wrangler pages secret put EMAIL_FROM --project-name git-activity-metrics
+printf '%s' '<QQ 邮箱 SMTP 授权码>' | npx wrangler pages secret put SMTP_AUTH_CODE --project-name git-activity-metrics
+# 也可选 Resend/Brevo（EMAIL_PROVIDER + EMAIL_FROM + 对应 API Key）
 
 npx wrangler pages deploy public --project-name git-activity-metrics --branch main --commit-dirty=true
 ```
@@ -64,7 +65,9 @@ npx wrangler pages deploy public --project-name git-activity-metrics --branch ma
 - 每次登录都会向当前绑定的管理员邮箱发送一个新的 6 位验证码；验证码 10 分钟过期、最多 5 次尝试、30 秒内不能重复发送。验证码与会话令牌只以 SHA-256 哈希存入 D1。
 - 邮件发送失败或服务商未配置时，邮箱登录不可用，页面保留管理员令牌备用登录；`/api/report.md` 定时脚本始终可用本机 `ADMIN_TOKEN`。
 - 登录后点“更换邮箱”，输入新邮箱并请求验证码；新邮箱收到并提交正确验证码后才会更新管理员邮箱，同时所有现有会话失效，需要用新邮箱重新登录。旧邮箱不会收到本次通知。
-- 支持 `EMAIL_PROVIDER=brevo`（`BREVO_API_KEY`）或 `resend`（`RESEND_API_KEY`），都需要先用服务商验证 `EMAIL_FROM` 发件地址/域名；不同服务商对无自定义域名发信的限制不同。
+- 首选 `EMAIL_PROVIDER=smtp`：默认连接 `smtp.qq.com:465`（隐式 TLS，AUTH LOGIN），`SMTP_USER` 默认等于 `EMAIL_FROM`，需要 `SMTP_AUTH_CODE`（QQ 邮箱 SMTP 授权码，不是登录密码）；`SMTP_HOST` / `SMTP_PORT` 可覆盖。Cloudflare 侧走运行时自带的 `cloudflare:sockets`，不依赖 npm 邮件库。
+- 也支持 `EMAIL_PROVIDER=brevo`（`BREVO_API_KEY`）或 `resend`（`RESEND_API_KEY`），都需要先用服务商验证 `EMAIL_FROM` 发件地址/域名；不同服务商对无自定义域名发信的限制不同。
+- `GET /api/auth/smtp-probe`（需要管理员令牌）只读取 QQ SMTP 问候和 EHLO，不发送认证信息或邮件，可用于确认 Cloudflare 到 SMTP 的连通性。
 
 `wrangler.toml` 只作为本机部署配置存在，不提交到 git；仓库里提交的是 `wrangler.pages.toml.example`。
 

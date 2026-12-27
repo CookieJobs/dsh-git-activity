@@ -10,6 +10,8 @@
  * break-glass fallback when an email provider is not configured yet.
  */
 
+import { sendSmtpMail } from './smtp.js'
+
 export const SESSION_COOKIE = 'ga_admin_session'
 const SESSION_TTL_MS = 30 * 86_400_000
 const CODE_TTL_MS = 10 * 60_000
@@ -92,10 +94,29 @@ export function clearSessionCookie(secure = true) {
 export function emailConfig(env) {
   const provider = typeof env.EMAIL_PROVIDER === 'string' ? env.EMAIL_PROVIDER.trim().toLowerCase() : ''
   const from = typeof env.EMAIL_FROM === 'string' ? env.EMAIL_FROM.trim() : ''
-  if (provider === 'resend' && typeof env.RESEND_API_KEY === 'string' && env.RESEND_API_KEY !== '' && from !== '') {
+  if (!isValidEmail(from)) return null
+  if (provider === 'smtp') {
+    const authCode = typeof env.SMTP_AUTH_CODE === 'string' ? env.SMTP_AUTH_CODE.trim() : ''
+    if (authCode === '') return null
+    const username = typeof env.SMTP_USER === 'string' && env.SMTP_USER.trim() !== ''
+      ? env.SMTP_USER.trim()
+      : from
+    const parsedPort = Number.parseInt(String(env.SMTP_PORT ?? ''), 10)
+    return {
+      provider: 'smtp',
+      from,
+      username,
+      authCode,
+      host: typeof env.SMTP_HOST === 'string' && env.SMTP_HOST.trim() !== ''
+        ? env.SMTP_HOST.trim()
+        : 'smtp.qq.com',
+      port: Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 465,
+    }
+  }
+  if (provider === 'resend' && typeof env.RESEND_API_KEY === 'string' && env.RESEND_API_KEY !== '') {
     return { provider: 'resend', from, apiKey: env.RESEND_API_KEY }
   }
-  if (provider === 'brevo' && typeof env.BREVO_API_KEY === 'string' && env.BREVO_API_KEY !== '' && from !== '') {
+  if (provider === 'brevo' && typeof env.BREVO_API_KEY === 'string' && env.BREVO_API_KEY !== '') {
     return { provider: 'brevo', from, apiKey: env.BREVO_API_KEY }
   }
   return null
@@ -105,7 +126,21 @@ export function emailConfig(env) {
 export async function sendAuthEmail(env, message, fetchImpl = globalThis.fetch) {
   const config = emailConfig(env)
   if (config === null) throw new Error('email provider is not configured')
+  if (!isValidEmail(normalizeEmail(message.to))) throw new Error('email recipient is invalid')
   let response
+  if (config.provider === 'smtp') {
+    await sendSmtpMail({
+      host: config.host,
+      port: config.port,
+      username: config.username,
+      password: config.authCode,
+      from: config.from,
+      to: message.to,
+      subject: message.subject,
+      text: message.text,
+    })
+    return true
+  }
   if (config.provider === 'resend') {
     response = await fetchImpl('https://api.resend.com/emails', {
       method: 'POST',
