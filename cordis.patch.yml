@@ -17,7 +17,8 @@
 #          language: zh
 #          days: 1
 
-# 匿名使用统计默认不发送任何数据：首次打开看板时询问，同意后才启用。
-# 不想显示询问，可在这里设 enabled: false（或直接写 telemetry: false）。
+# 匿名使用统计默认不发送任何数据：看板页脚有一个默认折叠的「匿名统计：关闭」设置，
+# 只有用户主动展开并开启后才发送。不想显示这个设置，可在这里设 enabled: false
+# （或直接写 telemetry: false）。
 #        telemetry:
 #          enabled: false

@@ -6,12 +6,12 @@ The core of dsh-git-activity (reading local Git, the board, Agent tools and dige
 
 ## What the user sees
 
-- On the first visit to the full board, if telemetry is enabled and the choice is still undecided, a one-time consent area offers **Share anonymous stats** and **No thanks**.
-- After choosing, a footer control keeps the choice reversible: **Anonymous stats: on · turn off / off · turn on**.
+- The board never shows a popup or consent page. Its footer has only a default-collapsed **Anonymous stats: off** disclosure; if a user never expands or clicks it, nothing is sent.
+- Expanding it shows the full field explanation and a **Share anonymous stats** button. After opting in the summary reads **Anonymous stats: on**, and expanding it again enables turning it off.
 - The choice is stored in `$DSH_HOME/git-activity/telemetry.json` (default `~/.dsh/git-activity/telemetry.json`, mode 0600). Granting consent creates a random UUID install id; declining clears the local install id and stops future sends.
 - Anonymous rows already received by the collector are not automatically deleted when consent is revoked; they contain no repository, path, commit or Session content.
 
-Setting `telemetry: false` (or `telemetry.enabled: false`) disables both the prompt and all collection.
+Setting `telemetry: false` (or `telemetry.enabled: false`) hides this footer setting completely and disables all collection.
 
 ## What is collected
 

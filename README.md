@@ -131,7 +131,7 @@ Defaults live in `cordis.patch.yml`. To change them, override the same row id in
 | `morningBrief` | off | Create a daily digest task; see below |
 | `backfillSessions` | `150` | Sessions scanned once at startup to rebuild Session attribution from logs |
 | `backfillDays` | `90` | How far back that scan looks |
-| `telemetry.enabled` | `true` | Whether to show the one-time anonymous telemetry prompt on the board; `false` disables the prompt and all sends |
+| `telemetry.enabled` | `true` | Whether to show the default-collapsed anonymous telemetry disclosure in the board footer; `false` hides it and disables all sends |
 | `telemetry.endpoint` | Built-in official collector | Override when self-hosting the anonymous telemetry collector; see [privacy notes](docs/TELEMETRY.md) |
 
 ```yaml
@@ -179,7 +179,7 @@ manage it yourself; setting `morningBrief: false` stops the plugin from recreati
 
 To understand which capabilities are actually used and whether installations return, the plugin offers **optional** anonymous telemetry:
 
-- **Nothing is sent by default.** The full board asks once; choosing **No thanks** sends nothing unless you later turn statistics on from the footer, while `telemetry: false` disables the prompt and all sending completely.
+- **Nothing is sent by default, and there is no popup.** The board footer has only a default-collapsed **Anonymous stats: off** disclosure; nothing is sent unless the user actively expands it and clicks **Share anonymous stats**. Setting `telemetry: false` hides the disclosure and disables all sending completely.
 - After consent, the Host generates a random install id and sends only plugin/DSH versions, a coarse platform, allowlisted feature events and at most one heartbeat per day. It does **not** send repository names or paths, commits, branches, Session titles, prompts or file contents.
 - The footer control can turn it off at any time. Turning it off clears the local install id and stops future sends; anonymous rows already received are not automatically deleted.
 - The default collector is the official Cloudflare Pages Functions + D1 deployment operated by the project maintainer. Override `telemetry.endpoint` to self-host in your own account. The private dashboard requires an admin token, and no third-party analytics platform is involved.

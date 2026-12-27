@@ -186,12 +186,11 @@ window.__ModuleLoader__.load({
       'foot.duration': 'scan took {ms} ms',
       'foot.cached': 'from cache',
       'foot.stale': 'refreshing…',
-      'telemetry.title': 'Help improve this plugin?',
       'telemetry.body': 'Off by default — nothing is sent unless you choose to turn it on. When enabled, it sends a random install ID, plugin and DSH versions, your platform type (e.g. macOS/Linux/Windows), at most one daily heartbeat, and which features are used. It never sends repository names, paths, commits, branches, Session titles or file contents. Turning it off stops future sends; anonymous records already received are kept.',
       'telemetry.allow': 'Share anonymous stats',
-      'telemetry.deny': 'No thanks',
-      'telemetry.enable': 'Anonymous stats: off · turn on',
       'telemetry.disable': 'Anonymous stats: on · turn off',
+      'telemetry.summaryOn': 'Anonymous stats: on',
+      'telemetry.summaryOff': 'Anonymous stats: off',
       'telemetry.saving': 'Saving…',
       'telemetry.loadFailed': 'Could not read anonymous stats settings.',
       'telemetry.saveFailed': 'Could not save the setting. Please try again.',
@@ -351,12 +350,11 @@ window.__ModuleLoader__.load({
       'foot.duration': '本次扫描耗时 {ms} ms',
       'foot.cached': '来自缓存',
       'foot.stale': '正在刷新…',
-      'telemetry.title': '愿意帮助改进这个插件吗？',
       'telemetry.body': '默认关闭；在你选择开启前不会发送任何数据。开启后只发送随机安装 ID、插件和 DSH 版本、平台类型（如 macOS/Linux/Windows）、每天最多一次心跳，以及用到了哪些功能。不会发送仓库名、路径、提交、分支、会话标题或文件内容。关闭会停止后续发送，此前已收到的匿名记录仍会保留。',
       'telemetry.allow': '开启匿名统计',
-      'telemetry.deny': '不开启',
-      'telemetry.enable': '匿名统计：已关闭 · 开启',
       'telemetry.disable': '匿名统计：已开启 · 关闭',
+      'telemetry.summaryOn': '匿名统计：开启',
+      'telemetry.summaryOff': '匿名统计：关闭',
       'telemetry.saving': '正在保存…',
       'telemetry.loadFailed': '无法读取匿名统计设置。',
       'telemetry.saveFailed': '设置保存失败，请重试。',
@@ -781,27 +779,28 @@ window.__ModuleLoader__.load({
 @keyframes ga-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
 
 .ga-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
-.ga-foot .ga-link-btn { align-self: center; }
 
-/* ---- 匿名统计授权 ---- */
-.ga-consent {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px;
-  border: 1px solid var(--ga-card-stroke); border-radius: var(--ga-radius-sm);
-  background: var(--ga-card-fill); font-size: var(--ga-fs-secondary);
+/* ---- 匿名统计：页脚可折叠设置，不做首次弹窗或授权页 ---- */
+.ga-privacy-details { font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
+.ga-privacy-details > summary {
+  cursor: pointer; list-style-position: inside; padding: 6px 0; min-height: 32px; outline-offset: 2px;
 }
-.ga-consent-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 280px; }
-.ga-consent-title { font-weight: 500; color: var(--ga-text); }
-.ga-consent-body { color: var(--ga-text-2); }
-.ga-consent .ga-btn { flex: none; min-height: 36px; }
-.ga-consent-error {
+.ga-privacy-details > summary:hover { color: var(--ga-text); }
+.ga-privacy-details > summary:focus-visible { outline: 2px solid var(--ga-accent); border-radius: 4px; }
+.ga-privacy-panel {
+  display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding: 10px 12px;
+  border: 1px solid var(--ga-card-stroke); border-radius: var(--ga-radius-sm);
+  background: var(--ga-card-fill);
+}
+.ga-privacy-copy { margin: 0; color: var(--ga-text-2); font-size: var(--ga-fs-secondary); line-height: 1.55; max-width: 80ch; }
+.ga-privacy-panel .ga-btn { align-self: flex-start; min-height: 36px; }
+.ga-privacy-error {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px;
   border: 1px solid color-mix(in srgb, var(--ga-err) 34%, transparent);
   border-radius: var(--ga-radius-sm); background: color-mix(in srgb, var(--ga-err) 8%, transparent);
   color: var(--ga-err-ink); font-size: var(--ga-fs-meta);
 }
-.ga-consent-error .ga-link-btn { margin-left: auto; flex: none; }
-.ga-privacy { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: var(--ga-fs-meta); color: var(--ga-text-2); }
-.ga-privacy-toggle { padding: 6px 8px; margin: -6px -8px; }
+.ga-privacy-error .ga-link-btn { margin-left: auto; flex: none; }
 
 /* ---- 右侧栏详情：复用看板样式，去掉页面级留白与窗口 chrome 让位 ---- */
 .ga-page-inpanel { height: 100%; padding: 12px 14px 28px; }
@@ -851,7 +850,7 @@ window.__ModuleLoader__.load({
   .ga-tl-row { grid-template-columns: 38px minmax(0, 1fr); }
   .ga-tl-project, .ga-tl-meta { display: none; }
   .ga-head-tools { width: 100%; justify-content: space-between; }
-  .ga-consent .ga-btn, .ga-privacy-toggle { min-height: 44px; padding: 0 12px; margin: 0; }
+  .ga-privacy-details > summary, .ga-privacy-panel .ga-btn { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ga-page *, .ga-page *::before, .ga-page *::after { animation: none !important; transition: none !important; }
@@ -2470,34 +2469,6 @@ window.__ModuleLoader__.load({
       const refreshLabel = phase === 'refreshing' || phase === 'loading'
         ? translate('foot.stale')
         : translate('panel.refresh')
-      const showTelemetryQuestion = telemetryConsent.loaded === true
-        && telemetryConsent.enabled === true
-        && telemetryConsent.consent === 'undecided'
-      const telemetryNotice = showTelemetryQuestion
-        ? h('div', {
-          className: 'ga-consent',
-          role: 'region',
-          'aria-label': translate('telemetry.title'),
-        },
-        h('div', { className: 'ga-consent-text' },
-          h('span', { className: 'ga-consent-title' }, translate('telemetry.title')),
-          h('span', { className: 'ga-consent-body' }, translate('telemetry.body')),
-        ),
-        h('button', {
-          type: 'button',
-          className: 'ga-btn ga-btn-sm',
-          disabled: telemetryConsent.saving === true,
-          onClick: () => { void telemetryConsent.decide('granted') },
-        }, telemetryConsent.saving === true
-          ? translate('telemetry.saving')
-          : translate('telemetry.allow')),
-        h('button', {
-          type: 'button',
-          className: 'ga-btn ga-btn-sm',
-          disabled: telemetryConsent.saving === true,
-          onClick: () => { void telemetryConsent.decide('denied') },
-        }, translate('telemetry.deny')))
-        : null
 
       const header = h('header', { className: 'ga-head' },
         h('div', { className: 'ga-head-main' },
@@ -2706,7 +2677,7 @@ window.__ModuleLoader__.load({
         payload.cached === true ? h('span', null, translate('foot.cached')) : null,
       )
       const telemetryError = telemetryConsent.error !== ''
-        ? h('div', { className: 'ga-consent-error', role: 'alert' },
+        ? h('div', { className: 'ga-privacy-error', role: 'alert' },
           h('span', null, telemetryConsent.error),
           h('button', {
             type: 'button',
@@ -2715,18 +2686,21 @@ window.__ModuleLoader__.load({
           }, translate('telemetry.retry')))
         : null
       const telemetryFooter = telemetryConsent.enabled === true
-        && telemetryConsent.consent !== 'undecided'
-        ? h('div', { className: 'ga-privacy' },
-          h('button', {
-            type: 'button',
-            className: 'ga-link-btn ga-privacy-toggle',
-            disabled: telemetryConsent.saving === true,
-            onClick: () => {
-              void telemetryConsent.decide(telemetryConsent.consent === 'granted' ? 'denied' : 'granted')
-            },
-          }, telemetryConsent.saving === true
-            ? translate('telemetry.saving')
-            : translate(telemetryConsent.consent === 'granted' ? 'telemetry.disable' : 'telemetry.enable')))
+        ? h('details', { className: 'ga-privacy-details' },
+          h('summary', { title: translate('telemetry.body') },
+            translate(telemetryConsent.consent === 'granted' ? 'telemetry.summaryOn' : 'telemetry.summaryOff')),
+          h('div', { className: 'ga-privacy-panel' },
+            h('p', { className: 'ga-privacy-copy' }, translate('telemetry.body')),
+            h('button', {
+              type: 'button',
+              className: 'ga-btn ga-btn-sm',
+              disabled: telemetryConsent.saving === true,
+              onClick: () => {
+                void telemetryConsent.decide(telemetryConsent.consent === 'granted' ? 'denied' : 'granted')
+              },
+            }, telemetryConsent.saving === true
+              ? translate('telemetry.saving')
+              : translate(telemetryConsent.consent === 'granted' ? 'telemetry.disable' : 'telemetry.allow'))))
         : null
 
       // 下钻页：整页替换看板，返回时保留原有数据（不重新拉取）。
@@ -2737,7 +2711,6 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'ga-page' },
         h('div', { className: 'ga-shell' },
           header,
-          telemetryNotice,
           stats,
           errorBanner,
           body,

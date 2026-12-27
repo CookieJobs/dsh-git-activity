@@ -123,7 +123,7 @@ git clone https://github.com/CookieJobs/dsh-git-activity.git
 | `morningBrief` | 关闭 | 创建每日晨报定时任务，见下文 |
 | `backfillSessions` | `150` | 启动时回填一次归属，最多扫描多少个会话 |
 | `backfillDays` | `90` | 回填往回看多少天 |
-| `telemetry.enabled` | `true` | 是否允许在看板首次打开时询问匿名统计；`false` 完全关闭询问和发送 |
+| `telemetry.enabled` | `true` | 是否在看板页脚提供默认折叠的匿名统计设置；`false` 隐藏该设置并完全关闭发送 |
 | `telemetry.endpoint` | 内置官方采集端 | 自建匿名统计采集端时覆盖，见[隐私说明](docs/TELEMETRY.zh.md) |
 
 ```yaml
@@ -168,7 +168,7 @@ Agent 会用 `schedule_create` 建一个调用 `git_activity_digest` 的任务�
 
 为了知道哪些功能真的有人用、用户会不会再回来，插件提供一个**可选**的匿名统计：
 
-- **默认不发送数据**。第一次打开完整看板时会询问一次；选择「不开启」后不会发送，之后仍可在看板底部重新开启；配置 `telemetry: false` 则完全关闭询问和发送。
+- **默认不发送数据，不弹窗。** 看板页脚只有一个默认折叠的「匿名统计：关闭」设置；只有用户主动展开并点击「开启匿名统计」后才发送；配置 `telemetry: false` 则完全隐藏该设置并关闭发送。
 - 同意后才生成随机安装 ID，并发送插件/DSH 版本、粗粒度平台、允许的功能事件和每天最多一次心跳。**不会发送**仓库名、路径、提交、分支、会话标题、提示词或文件内容。
 - 看板底部可随时关闭；关闭后清除本机安装 ID 并停止发送新数据，已有的匿名记录不会自动删除。
 - 默认发送到项目维护者部署的官方 Cloudflare Pages Functions + D1；自建采集端时用 `telemetry.endpoint` 覆盖，数据才会进入你自己的账号。私有看板需要管理员令牌，不接入任何第三方分析平台。
